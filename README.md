@@ -49,7 +49,7 @@ You can also remove the tattoos you bought in the game, and bring them back.
 |---|---|
 | GTA VI | **1.0.2.1** (Xbox build) |
 | For the `-VISE` zip | [VISE](https://github.com/letilav0/VISE) **0.6.2** or newer, with VODKA |
-| For the `-ViceHook` zip | [ViceHook](https://github.com/0x000NULL/vicehook) **0.28.1** or newer with `ViceLuau.asi` from its `bin` folder, and `vicerpf_mods.dll` from [vicerpf-modloader](https://github.com/0x000NULL/vicerpf-modloader) **0.2.1** or newer, all in the mods folder |
+| For the `-ViceHook` zip | [ViceHook](https://github.com/0x000NULL/vicehook) **0.28.1** or newer with `ViceLuau.asi` from its `bin` folder, and `vicerpf_mods.dll` from [vicerpf-modloader](https://github.com/0x000NULL/vicerpf-modloader/releases) **0.2.5** or newer, all in the mods folder. The `vicerpf_mods.dll` in the ViceHook 0.28.1 zip is older and crashes the game at the start |
 
 [Nosee Mod Menu](https://github.com/NoseeMods/nosee-mod-menu) is optional: with it you can start a tattoo anywhere, not only in a studio.
 
@@ -68,7 +68,7 @@ The setup copies your saves to `Documents\Nosee Ink\Backups` first. It builds th
 - Both studios are on the map and in the Nosee Ink app on your phone. Walk in, look at the artist and choose **Get tattooed**.
 - The keys are shown at the bottom right of the screen. Keyboard, Xbox and PlayStation controllers work.
 - Your own pictures go in `nosee_ink\User`, inside the VODKA folder (VISE) or the mods folder (ViceHook).
-- On ViceHook the studios use the game's own tattoo sign on the map, and the tile on the phone has no picture or name.
+- On ViceHook the studios use the game's own tattoo sign on the map, and the app on the phone has a picture but no name. It does not appear next to a VISE mod that adds an app of its own to the phone.
 
 ## Licence
 

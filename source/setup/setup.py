@@ -9,6 +9,7 @@ the small pictures of the game's tattoos are made here, from the player's own co
 """
 import ctypes
 import datetime
+import hashlib
 import io
 import json
 import multiprocessing
@@ -31,6 +32,10 @@ VERSION = '0.3.2'
 BUSY = ('vodka.exe', 'game_scarlett_master.exe', 'larp.exe', 'darner.exe', 'victory.exe')
 LIST = 'installed.json'
 OLD_TRIAL = ('scripts/nosee_kesif.luau', 'scripts/nosee_kesif', 'mods/stream/nosee_kesif')   # the tool the studios were made with
+
+
+# vicerpf_mods.dll 0.1.0 to 0.2.4: crash under VODKA as soon as a file of the game is replaced
+OLD_LOADERS = {'0d09b392b65ce32c', '7914c16d3349c9a1', '6e7fdf778cfdf6bf', '342c9e718b0dc962', '2726fcc232bed546', '525e9577c5acf8c3', 'e4d6ed852ab97eef'}
 
 
 class Stop(Exception):
@@ -217,9 +222,12 @@ def install(host, game, target):
         raise Stop('The old tattoo mod nosee_dovme.asi is installed. Remove it first, both do not work together.')
     if host == 'ViceHook':
         for n, what in (('ViceLuau.asi', 'It is in the bin folder of the ViceHook zip. Copy it next to ViceHook.dll.'),
-                        ('vicerpf_mods.dll', 'It loads the studios. Get vicerpf-modloader 0.2.1 or newer and put it next to ViceHook.dll.')):
+                        ('vicerpf_mods.dll', 'It loads the studios. Get vicerpf-modloader 0.2.5 or newer (github.com/0x000NULL/vicerpf-modloader) and put it next to ViceHook.dll.')):
             if not os.path.exists(os.path.join(target, n)):
                 raise Stop(f'{n} is missing in {target}.\n{what}')
+        with open(os.path.join(target, 'vicerpf_mods.dll'), 'rb') as f:
+            if hashlib.sha256(f.read()).hexdigest()[:16] in OLD_LOADERS:        # the ViceHook 0.28.1 zip has 0.2.2
+                raise Stop(f'vicerpf_mods.dll in {target} is older than 0.2.5: the game crashes at the start with it.\n{what}')
     say('Backing up your saves ...')
     backup_saves(data)
     os.makedirs(data, exist_ok=True)

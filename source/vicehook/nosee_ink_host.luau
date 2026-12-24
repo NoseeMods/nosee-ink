@@ -219,7 +219,8 @@ end)
 local ui = { phone = {}, map = {} }
 function ui.update() end
 function ui.phone.app(o)
-    local id, why = real.gameui.phone.app_add(o.id, o.label)
+    -- the picture is a texture of our nosee_ink.ttpf, by the game's hash of its name "nosee_ink_app"; the game gives such a tile no name
+    local id, why = real.gameui.phone.app_add(o.id, o.label, "0x772B32A94D4804CF")
     if type(id) ~= "number" then
         return nil, why
     end
