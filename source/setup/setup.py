@@ -1,0 +1,307 @@
+"""Nosee Ink setup: finds the game's launcher, builds what needs the player's own game files, puts everything in place.
+
+NoseeInkSetup.exe                     asks what to do
+  --install / --uninstall             without asking
+  --game <folder> --to <folder>       the game (with data.rpf) and Vodka's folder, or ViceHook's mods folder
+  --no-pause                          for scripts
+The files of the mod lie in "files" beside this program. Nothing of the game is in them: the rooms, the body surface and
+the small pictures of the game's tattoos are made here, from the player's own copy, and stay on this computer.
+"""
+import ctypes
+import datetime
+import io
+import json
+import multiprocessing
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, 'frozen', False) else __file__))
+if not getattr(sys, 'frozen', False):
+    sys.path.insert(0, os.path.join(HERE, 'modeller'))
+import numpy as np  # noqa: E402
+from PIL import Image  # noqa: E402
+
+import rpf9  # noqa: E402
+
+VERSION = '0.3.2'
+BUSY = ('vodka.exe', 'game_scarlett_master.exe', 'larp.exe', 'darner.exe', 'victory.exe')
+LIST = 'installed.json'
+OLD_TRIAL = ('scripts/nosee_kesif.luau', 'scripts/nosee_kesif', 'mods/stream/nosee_kesif')   # the tool the studios were made with
+
+
+class Stop(Exception):
+    """A reason to stop that the player can do something about."""
+
+
+def say(text=''):
+    print(text, flush=True)
+
+
+# Finding ------------------------------------------------------------------------------------------------------------
+
+def launcher():
+    try:
+        with open(os.path.join(os.environ.get('APPDATA', ''), 'app.skuza.vodka', 'launcher-config.json'), encoding='utf-8') as f:
+            return json.load(f).get('paths', {})
+    except (OSError, ValueError):
+        return {}
+
+
+def ask_folder(text, good):
+    while True:
+        a = input(text + '\n> ').strip().strip('"')
+        if not a:
+            raise Stop('Nothing was changed.')
+        if good(a):
+            return os.path.abspath(a)
+        say('That is not the right folder. Try again, or press Enter to stop.')
+
+
+def is_game(p):
+    return os.path.isfile(os.path.join(p, 'data.rpf')) and os.path.isfile(os.path.join(p, 'packs.rpf'))
+
+
+def find_game(given, asks):
+    for p in (given, launcher().get('gameDir')):
+        if p and is_game(p):
+            return os.path.abspath(p)
+    if given or not asks:
+        raise Stop('The game was not found' + (f' in {given}.' if given else '. Give its folder with --game.'))
+    return ask_folder('Which folder is GTA VI in? (the one with data.rpf and packs.rpf)', is_game)
+
+
+def find_target(host, given, asks):
+    paths = launcher()
+    vodka = os.path.dirname(paths.get('larpExe') or '')
+    if host == 'VISE':
+        good = lambda p: os.path.isdir(os.path.join(p, 'plugins')) and os.path.isdir(os.path.join(p, 'scripts'))
+        tries, ask = [vodka], 'Which folder is VODKA in? (the one with vodka.exe, plugins and scripts)'
+    else:
+        good = lambda p: os.path.isfile(os.path.join(p, 'ViceHook.dll'))
+        local = os.environ.get('LOCALAPPDATA', '')
+        tries = [os.environ.get('LARP_MODS_DIR'), paths.get('modsDir')] + [os.path.join(local, n, 'mods') for n in ('VODKA', 'larp', 'victory', 'darner')] + [vodka and os.path.join(vodka, 'mods')]
+        ask = 'Which mods folder is ViceHook in? (the one with ViceHook.dll)'
+    for p in ([given] if given else tries):
+        if p and good(p):
+            return os.path.abspath(p)
+    if given or not asks:
+        raise Stop(f'{host} was not found' + (f' in {given}.' if given else '. Give its folder with --to.'))
+    return ask_folder(ask, good)
+
+
+def game_running():
+    out = subprocess.run([os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'tasklist.exe'), '/FO', 'CSV', '/NH'],
+                         capture_output=True, creationflags=0x08000000).stdout.decode('mbcs', 'replace').lower()
+    return [n for n in BUSY if f'"{n}"' in out]
+
+
+# Putting in place ---------------------------------------------------------------------------------------------------
+
+def layout(host):
+    """Where things go, seen from the target folder."""
+    if host == 'VISE':
+        return dict(plugin='plugins', scripts='scripts', data='nosee_ink', stream='mods/stream/nosee_ink')
+    return dict(plugin='.', scripts='scripts', data='nosee_ink', stream='loose/nosee_ink/stream')
+
+
+def backup_saves(data):
+    src = launcher().get('dataDir')
+    if not src or not os.path.isdir(src):
+        say('  Your saves were not found, so they are not backed up. This mod does not change them.')
+        return None
+    to = os.path.join(os.environ.get('USERPROFILE', HERE), 'Documents', 'Nosee Ink', 'Backups', datetime.datetime.now().strftime('%Y%m%d-%H%M%S'))
+    try:
+        shutil.copytree(src, os.path.join(to, 'saves'))
+    except shutil.Error as e:           # the mark of a running session may be locked; it is no save. Anything else must be copied
+        if lost := [f for f, _, _ in e.args[0] if not f.endswith('.owner')]:
+            raise Stop('Your saves could not be backed up, so nothing was installed:\n' + '\n'.join(lost))
+    if os.path.isdir(data):
+        os.makedirs(os.path.join(to, 'nosee_ink'), exist_ok=True)
+        for n in os.listdir(data):
+            if n.endswith('.txt'):
+                shutil.copy2(os.path.join(data, n), os.path.join(to, 'nosee_ink', n))
+    say(f'  Backup: {to}')
+    return to
+
+
+def unpack_designs(src, out):
+    """The masks travel as lossless pictures; the plugin wants the bare points."""
+    names = sorted(os.listdir(src))
+    for i, n in enumerate(names):
+        base, kind = n[:-5].rsplit('.', 1)
+        with Image.open(os.path.join(src, n)) as im:
+            a = np.asarray(im.convert('RGBA'))
+        with open(os.path.join(out, f'{base}.{kind}'), 'wb') as f:
+            f.write((a[..., 0] if kind == 'gri' else a).tobytes())
+    return len(names)
+
+
+def make(host, game, work):
+    """Everything that has to be installed, in a folder laid out like the target."""
+    where, files = layout(host), os.path.join(HERE, 'files')
+    if not os.path.isdir(files):
+        raise Stop('The folder "files" is missing. Unpack the whole zip first, then start the setup from there.')
+    rpf9.OYUN = game
+    p = lambda key, *more: os.path.join(work, *where[key].split('/'), *more)
+    for key in where:
+        os.makedirs(p(key), exist_ok=True)
+    os.makedirs(p('scripts', 'nosee_ink'), exist_ok=True)
+    say('Unpacking the designs ...')
+    os.makedirs(p('data', 'maske'), exist_ok=True)
+    unpack_designs(os.path.join(files, 'designs'), p('data', 'maske'))
+    for n in os.listdir(os.path.join(files, 'data')):
+        shutil.copyfile(os.path.join(files, 'data', n), p('data', n))
+    for n in os.listdir(os.path.join(files, 'pictures')):
+        shutil.copyfile(os.path.join(files, 'pictures', n), p('scripts', 'nosee_ink', n))
+    shutil.copyfile(os.path.join(files, 'nosee_ink.asi'), p('plugin', 'nosee_ink.asi'))
+    shutil.copytree(os.path.join(files, 'scripts'), p('scripts'), dirs_exist_ok=True)
+    say('Building the studios from your game ...')
+    import studyolar
+    quiet, sys.stdout = sys.stdout, io.StringIO()
+    try:
+        studyolar.build(p('stream'))
+    finally:
+        sys.stdout = quiet
+    say('Measuring Jason and Lucia ...')
+    import govde
+    govde.build(p('data', 'govde.bin'))
+    say('Drawing the list of the in-game tattoos (this is the long part) ...')
+    import onizleme
+    onizleme.build(os.path.join(files, 'data', 'oyun_desenleri.txt'), p('scripts', 'nosee_ink'), lambda n, of: print(f'  {n} of {of}', end='\r', flush=True))
+    say(' ' * 40)
+
+
+def files_in(folder):
+    return sorted(os.path.relpath(os.path.join(d, f), folder).replace('\\', '/') for d, _, fs in os.walk(folder) for f in fs)
+
+
+def remove(target, names):
+    """Takes the files off, then the folders that are empty because of it."""
+    folders = set()
+    for n in names:
+        path = os.path.abspath(os.path.join(target, *n.split('/')))
+        if not path.startswith(os.path.abspath(target) + os.sep):
+            continue
+        if os.path.isfile(path):
+            os.remove(path)
+        d = os.path.dirname(path)
+        while len(d) > len(os.path.abspath(target)):
+            folders.add(d)
+            d = os.path.dirname(d)
+    for d in sorted(folders, key=len, reverse=True):
+        if 'nosee_ink' in d[len(os.path.abspath(target)):] and os.path.isdir(d) and not os.listdir(d):
+            os.rmdir(d)
+
+
+def earlier(target, host):
+    """What an earlier setup put there"""
+    try:
+        with open(os.path.join(target, layout(host)['data'], LIST), encoding='utf-8') as f:
+            return json.load(f)['files']
+    except (OSError, ValueError, KeyError):
+        return []
+
+
+def install(host, game, target):
+    where = layout(host)
+    data = os.path.join(target, where['data'])
+    drive = os.path.splitdrive(target)[0] + '\\'
+    if shutil.disk_usage(drive).free < 2.5e9:
+        raise Stop(f'There is not enough room on {drive}: the setup needs 2.5 GB while it works, the mod keeps 0.8 GB.')
+    old = os.path.join(target, 'plugins', 'nosee_dovme.asi')
+    if os.path.exists(old):
+        raise Stop('The old tattoo mod nosee_dovme.asi is installed. Remove it first, both do not work together.')
+    if host == 'ViceHook':
+        for n, what in (('ViceLuau.asi', 'It is in the bin folder of the ViceHook zip. Copy it next to ViceHook.dll.'),
+                        ('vicerpf_mods.dll', 'It loads the studios. Get vicerpf-modloader 0.2.1 or newer and put it next to ViceHook.dll.')):
+            if not os.path.exists(os.path.join(target, n)):
+                raise Stop(f'{n} is missing in {target}.\n{what}')
+    say('Backing up your saves ...')
+    backup_saves(data)
+    os.makedirs(data, exist_ok=True)
+    work = tempfile.mkdtemp(prefix='.nosee_ink_setup_', dir=target)      # on the same drive: moving is quick and nothing stays half done
+    try:
+        make(host, game, work)
+        new = files_in(work)
+        if running := game_running():       # started while the files were being made
+            raise Stop('The game was started meanwhile (' + ', '.join(running) + '). Nothing was changed. Close it, then start the setup again.')
+        say('Putting the files in place ...')
+        for n in new:
+            to = os.path.join(target, *n.split('/'))
+            os.makedirs(os.path.dirname(to), exist_ok=True)
+            os.replace(os.path.join(work, *n.split('/')), to)
+        keep = set(new)
+        stale = [n for n in earlier(target, host) if n not in keep]
+        for folder, ends in ((os.path.join(where['scripts'], 'nosee_ink'), ('.png',)), (os.path.join(where['data'], 'maske'), ('.gri', '.renk'))):   # versions before the list was kept
+            full = os.path.join(target, folder)
+            own = folder.replace('\\', '/') + '/'
+            stale += [own + n for n in os.listdir(full) if n.endswith(ends) and own + n not in keep and not n.startswith('kullanici')]
+        remove(target, stale)
+        with open(os.path.join(data, LIST), 'w', encoding='utf-8') as f:
+            json.dump(dict(version=VERSION, host=host, files=new), f, indent=0)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if host == 'VISE' and os.path.isfile(os.path.join(target, OLD_TRIAL[0])):
+        say('Note: Nosee Kesif is still installed. Remove it, or the studios are there twice.')
+    say(f'\nNosee Ink {VERSION} is installed in {target}')
+    say('In the game: open the phone and choose Nosee Ink, or walk into one of the two studios on the map.')
+
+
+def uninstall(host, target):
+    names = earlier(target, host)
+    if not names:
+        raise Stop(f'No Nosee Ink from this setup in {target}.')
+    remove(target, names + [layout(host)['data'] + '/' + LIST])
+    say('Nosee Ink was removed.')
+    left = os.path.join(target, layout(host)['data'])
+    if os.path.isdir(left):
+        say(f'Your tattoo list and your own pictures are still there: {left}')
+
+
+def main(a):
+    def value(name):
+        return a[a.index(name) + 1] if name in a and a.index(name) + 1 < len(a) else None
+    host = 'ViceHook' if os.path.exists(os.path.join(HERE, 'files', 'scripts', 'lib', 'nosee_ink_host.luau')) else 'VISE'
+    say(f'Nosee Ink {VERSION} for {host}, GTA VI 1.0.2.1\n')
+    asks = '--install' not in a and '--uninstall' not in a
+    what = 'u' if '--uninstall' in a else 'i'
+    if asks:
+        what = input('Press Enter to install, or type U and Enter to remove the mod.\n> ').strip().lower()[:1] or 'i'
+        if what not in 'iu':
+            raise Stop('Nothing was changed.')
+    if running := game_running():
+        raise Stop('The game is running (' + ', '.join(running) + '). Close it, then start the setup again.')
+    target = find_target(host, value('--to'), asks)
+    if what == 'u':
+        return uninstall(host, target)
+    t = time.time()
+    install(host, find_game(value('--game'), asks), target)
+    say(f'({time.time() - t:.0f} seconds)')
+
+
+if __name__ == '__main__':
+    multiprocessing.freeze_support()
+    code = 0
+    try:
+        ctypes.windll.kernel32.SetConsoleTitleW('Nosee Ink setup')
+        main(sys.argv[1:])
+    except Stop as e:
+        say(f'\n{e}')
+        code = 1
+    except KeyboardInterrupt:
+        code = 1
+    except Exception as e:  # noqa: BLE001 - the window must not close before it can be read
+        import traceback
+        traceback.print_exc()
+        say(f'\nThe setup stopped: {e}\nIf your game is not version 1.0.2.1, this mod does not fit it yet.')
+        code = 1
+    if '--no-pause' not in sys.argv:
+        try:
+            input('\nPress Enter to close.')
+        except EOFError:
+            pass
+    sys.exit(code)
