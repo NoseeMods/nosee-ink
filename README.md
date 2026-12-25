@@ -88,7 +88,7 @@ I made this mod with VODKA, but it should work with the others too. If it does n
 |---|---|
 | VODKA | Found by itself. Press Enter. |
 | LarpMoreBetter (LMB) | Type the folder with `larp-launcher.exe` in it. |
-| LarpCity (larp) | Type the path of `larp.exe`, for example `D:/Games/Larp/bin/larp.exe`. |
+| LarpCity (larp) | Type the path of `larp.exe` in the folder where you unpacked it, for example `C:/Larp/bin/larp.exe`. |
 | VIctory, ReVIctory, darner | With ViceHook they are found by themselves. With VISE, type the path of the program that runs the game. |
 | Any other | Type the path of the program (`.exe`) that runs the game. |
 
