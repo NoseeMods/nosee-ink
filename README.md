@@ -5,7 +5,7 @@
 <p align="center"><b>Two tattoo studios for GTA VI. 2,393 tattoos, anywhere on Jason and Lucia.</b></p>
 
 <p align="center">
-<img alt="Version 0.3.3" src="https://img.shields.io/badge/version-0.3.3-e286d2?style=for-the-badge">
+<img alt="Version 0.3.4" src="https://img.shields.io/badge/version-0.3.4-e286d2?style=for-the-badge">
 <img alt="GTA VI 1.0.2.1" src="https://img.shields.io/badge/GTA_VI-1.0.2.1-9058c0?style=for-the-badge">
 <img alt="VISE" src="https://img.shields.io/badge/VISE-0.9.8%2B-6a3d9a?style=for-the-badge">
 <img alt="ViceHook" src="https://img.shields.io/badge/ViceHook-0.28.1%2B-6a3d9a?style=for-the-badge">
@@ -102,7 +102,7 @@ The setup copies your saves first and builds the studios from your own game file
 
 - Trainers and other mods with a menu work beside it. While you place a tattoo, the keys belong to Nosee Ink only.
 - Your tattoos from the game's own shops stay as they are until you take them off yourself.
-- Not tested yet: Leonida Outfitters. If you use both, tell me how it goes.
+- Leonida Outfitters: tested together with 2.2.0. Both work, and your Nosee Ink tattoos stay. They are only hidden while its own Tattoo Parlor page is open.
 
 ## Something does not work?
 

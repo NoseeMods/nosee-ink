@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.4 (2026-12-25)
+
+### Fixed
+
+- **No artist or customers in the studio.** The game may set a new person down more than a metre beside the place we asked for. The mod only looked within one metre, thought nobody had come, and asked again and again. Now it looks around the place too, puts the person where they belong, and sends extra people home.
+
+### Changed
+
+- The studios no longer wait at the edge of the minimap from far away. Like the game's own shops, they are only on the minimap when you are near. The pause map and our own list on its left stay as they were.
+
 ## 0.3.3 (2026-12-25)
 
 Thank you for all the reports. This update fixes them, and here is what went wrong.

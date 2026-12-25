@@ -1,4 +1,4 @@
--- Nosee Ink 0.3.3, the studios: two shops of the city whose doors are closed in the game become tattoo studios with furniture,
+-- Nosee Ink 0.3.4, the studios: two shops of the city whose doors are closed in the game become tattoo studios with furniture,
 -- light, an artist, customers, signs and a mark on the map. Written in the subset shared by Luau and plain Lua, so it can
 -- be tested outside the game. The rooms, signs and floors are models made by the setup from the player's own game files.
 
@@ -861,7 +861,7 @@ local function list_them(dt)
         listed.row = row
     end
     if listed.style == nil then
-        local ok, style, why = pcall(map.style, "nosee_ink_list", { sprite = pin.sprite, category = listed.row })
+        local ok, style, why = pcall(map.style, "nosee_ink_list", { parent = STYLE_TATTOO, sprite = pin.sprite, category = listed.row })
         if not ok or type(style) ~= "number" then
             return trouble("tur olmadi: ", ok, why, style)
         end
@@ -1093,22 +1093,88 @@ local function dress(dt)
         vise.log(string.format("[nosee_ink_studio] yuzey K%d konan=%d/%d", want, n, #skin.items))
     end
 end
-local function find_person(s)
+local function taken(h) -- somebody who already has a place in the shop, or is on the way out
+    for _, o in ipairs(crew.list) do
+        if o.h == h then
+            return true
+        end
+    end
+    for _, o in ipairs(crew.out) do
+        if o.h == h then
+            return true
+        end
+    end
+    return false
+end
+local function person_near(x, y, z, r)
     local out = buffer.create(16)
-    local ok, found = call("PED::GET_CLOSEST_PED", "v3,f32,b,b,buf,b,b,b,b->b", s.x, s.y, s.z, 1.0, true, true, out, true, true, true, true) -- without these, people busy with a scenario are skipped
+    local ok, found = call("PED::GET_CLOSEST_PED", "v3,f32,b,b,buf,b,b,b,b->b", x, y, z, r, true, true, out, true, true, true, true) -- without these, people busy with a scenario are skipped
     if not ok or found ~= true then
         return nil
     end
     local h = buffer.readstring(out, 0, 16)
-    if not vise.native.handle_valid(h) then
+    if not vise.native.handle_valid(h) or taken(h) then
         return nil
     end
     local ok2, model = call("ENTITY::GET_ENTITY_MODEL", "h->u64", h)
-    return ok2 and tostring(model) == tostring(s.model) and h or nil
+    return ok2 and h or nil, ok2 and tostring(model) or nil
+end
+-- The game may set a new person down as much as 1.5 m beside the spot or 0.9 m above it, and it names only the closest
+-- one to a point: so it is asked around the spot too. Whoever is overlooked stays there unseen and pushes the next one away.
+local AROUND = { { 0, 0, 0, 1 }, { 0, 0, 0.9, 1 }, { 0, 0, 0.4, 2 } }
+for k = 0, 7 do
+    AROUND[#AROUND + 1] = { 1.3 * math.cos(k * math.pi / 4), 1.3 * math.sin(k * math.pi / 4), 0.4, 1.1 }
+end
+local function find_person(s)
+    for _, d in ipairs(AROUND) do
+        local h, model = person_near(s.x + d[1], s.y + d[2], s.z + d[3], d[4])
+        if h ~= nil and model == tostring(s.model) then
+            return h
+        end
+    end
+    return nil
 end
 local function send_home(h)
     call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", h, true, true)
     call("PED::DELETE_PED", "buf->", buffer.fromstring(h))
+end
+-- People of ours in the shop whom nobody knows of (they came later than they were waited for): sent home.
+local ours = nil
+local function send_strays_home()
+    for _, s in ipairs(crew.list) do
+        if s.asked then
+            return -- it may be this one
+        end
+    end
+    if ours == nil then
+        ours = {}
+        for _, d in ipairs(PEOPLE) do
+            ours[tostring(vise.mm3_64(d[1]))] = true
+        end
+        for _, name in ipairs(LOOKS) do
+            ours[tostring(vise.mm3_64(name))] = true
+        end
+    end
+    local a = ANCHOR[crew.shop]
+    local c, n = math.cos(math.rad(a[4])), math.sin(math.rad(a[4]))
+    local gone = 0
+    for right = -2, 2 do
+        for deep = 0.5, 5.5 do
+            local h, model = person_near(a[1] + right * c - deep * n, a[2] + right * n + deep * c, a[3] + 1.3, 1.2)
+            if h ~= nil and ours[model] then
+                local _, x, y, z = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", h, true)
+                if type(x) == "number" then
+                    local dx, dy = x - a[1], y - a[2]
+                    vise.log(string.format("[nosee_ink_studio] sahipsiz %s sag %.1f ic %.1f yukari %.1f", model, dx * c + dy * n, dy * c - dx * n, z - a[3]))
+                end
+                send_home(h)
+                gone = gone + 1
+            end
+        end
+    end
+    if gone > 0 then
+        vise.log("[nosee_ink_studio] sahipsiz kisi gonderildi: " .. gone)
+    end
 end
 -- The other one of Jason and Lucia, when they come along. They are the game's own: never made, kept or taken away here, only
 -- walked to a seat and out again, and left alone at once in a fight, for a car, or when the player changes to them.
@@ -1285,6 +1351,12 @@ local function settle(s, h)
     call("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", h, true)
     call("PED::SET_PED_CAN_RAGDOLL", "h,b->", h, false)
     call("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", s.model)
+    local ok, x, y = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", h, true)
+    if ok and type(x) == "number" and math.sqrt((x - s.x) ^ 2 + (y - s.y) ^ 2) > 0.3 then
+        call("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", h, s.x, s.y, s.z, false, false, false, 0)
+        call("ENTITY::SET_ENTITY_HEADING", "h,f32->", h, s.head)
+        vise.log(string.format("[nosee_ink_studio] kisi yerine kondu %s, %.1f m", tostring(s.name), math.sqrt((x - s.x) ^ 2 + (y - s.y) ^ 2)))
+    end
     if s.coming then
         s.under_way = false -- walks in from the street
     else
@@ -1873,6 +1945,11 @@ local function staff(dt)
     end
     see_off(me)
     mate.look(me)
+    crew.sweep = (crew.sweep or 5) - 0.25
+    if crew.sweep <= 0 then
+        crew.sweep = 5
+        send_strays_home()
+    end
     local guests = mate.customers()
     local here, open = 0, 0
     for _, s in ipairs(crew.list) do
@@ -1917,7 +1994,11 @@ local function staff(dt)
             s.held_back = nil
             newcomer(s, math.random(20, 60))
         elseif s.given_up and s.left == nil then -- without the artist there is no tattoo: tried again, for as long as it takes
-            if s.clock >= 5 then
+            local h = find_person(s)
+            if h then
+                s.given_up = nil -- came after all
+                settle(s, h)
+            elseif s.clock >= 5 then
                 stand_in(s)
                 s.given_up, s.tries, s.clock = nil, 0, 0
             end
@@ -1926,7 +2007,7 @@ local function staff(dt)
             if s.left ~= nil and talk.mode ~= 0 and not s.asked then
                 s.clock = 0 -- new customers come after the tattoo
             end
-            local h = (s.asked or not s.seen) and find_person(s) or nil
+            local h = (s.asked or not s.seen or s.tries > 0) and find_person(s) or nil -- tries: the one asked for before may come late
             s.seen = true
             if not h and not s.asked and s.left ~= nil and not s.coming and crew.age >= 5 and math.sqrt((me.x - s.x) ^ 2 + (me.y - s.y) ^ 2) < 25 then
                 newcomer(s, 5) -- too late to be there already: comes in from the street
@@ -2448,4 +2529,4 @@ if type(vise.on_unload) == "function" then
         clear_crew()
     end)
 end
-vise.log("[nosee_ink_studio] 0.3.3 hazir")
+vise.log("[nosee_ink_studio] 0.3.4 hazir")

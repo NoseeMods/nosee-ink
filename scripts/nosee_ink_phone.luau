@@ -1,4 +1,4 @@
--- Nosee Ink 0.3.3, the phone app: how far the two studios are, which way, and a mark on the map for the chosen one.
+-- Nosee Ink 0.3.4, the phone app: how far the two studios are, which way, and a mark on the map for the chosen one.
 -- The tile is on the home screen of the game's own phone. The app is drawn into a picture of its own, which the phone shows
 -- in place of its screen; closing gives the phone its screen back. Written in the subset shared by Luau and plain Lua.
 
@@ -429,4 +429,4 @@ if type(vise.on_unload) == "function" then
         end
     end)
 end
-log("0.3.3 hazir")
+log("0.3.4 hazir")
