@@ -5,70 +5,112 @@
 <p align="center"><b>Two tattoo studios for GTA VI. 2,393 tattoos, anywhere on Jason and Lucia.</b></p>
 
 <p align="center">
-<img alt="Version 0.3.2" src="https://img.shields.io/badge/version-0.3.2-e286d2?style=for-the-badge">
+<img alt="Version 0.3.3" src="https://img.shields.io/badge/version-0.3.3-e286d2?style=for-the-badge">
 <img alt="GTA VI 1.0.2.1" src="https://img.shields.io/badge/GTA_VI-1.0.2.1-9058c0?style=for-the-badge">
-<img alt="VISE" src="https://img.shields.io/badge/VISE-0.6.2-6a3d9a?style=for-the-badge">
-<img alt="ViceHook" src="https://img.shields.io/badge/ViceHook-0.28.1-6a3d9a?style=for-the-badge">
+<img alt="VISE" src="https://img.shields.io/badge/VISE-0.9.8%2B-6a3d9a?style=for-the-badge">
+<img alt="ViceHook" src="https://img.shields.io/badge/ViceHook-0.28.1%2B-6a3d9a?style=for-the-badge">
 <img alt="Single player" src="https://img.shields.io/badge/single_player-only-32194c?style=for-the-badge">
 </p>
 
-<p align="center"><a href="../../releases/latest"><b>Download</b></a></p>
+<p align="center"><a href="../../releases/latest"><b>Download</b></a> &nbsp;·&nbsp; <a href="CHANGELOG.md"><b>What is new</b></a> &nbsp;·&nbsp; <a href="../../issues/new/choose"><b>Report a problem</b></a></p>
 
 ---
 
-**Available for both VISE and ViceHook.** Each has its own zip in [Releases](../../releases/latest).
+**Available for both VISE and ViceHook.** Each has its own zip in [Releases](../../releases/latest). Install only one of them.
+
+Nosee Ink opens two tattoo studios in GTA VI. Put any tattoo on Jason and Lucia: where you want, as big as you want, in the colors you want.
+
+## What you get
+
+- **2,393 tattoos.** 293 new designs, and 2,100 tattoos from the game itself, also the ones no shop sells.
+- **Everything is free.** No tattoo costs money in the game right now.
+- **Any place, any size, any color.** Move, turn, stretch, mirror and fade a tattoo, or wrap it round an arm or a leg. The face works too.
+- **Your own designs.** Put your pictures in a folder and use them as tattoos.
+- **Remove old tattoos.** Take off the tattoos you got in the game before, and bring them back if you change your mind.
+- **Two studios** with an artist, customers, furniture and lights: Nosee Ink Northside and Nosee Ink Beachside.
+- **Keyboard and mouse, Xbox and PlayStation controllers.**
 
 ![2,393 tattoos](assets/2393-tattoos.jpg)
-
-293 new designs, and 2,100 tattoos from the game itself, also the ones no shop sells.
-
 ![Anywhere, any size](assets/anywhere-any-size.jpg)
-
-Slide a tattoo over the skin, turn it, resize it, stretch it, mirror it, fade it or wrap it round an arm or a leg.
-
 ![Any color](assets/any-color.jpg)
 ![Whole body](assets/whole-body.jpg)
 ![Even the face](assets/even-the-face.jpg)
-![Your own designs](assets/your-own-designs.jpg)
-
-Put a PNG or JPG in the `User` folder and it is in the list. White is no ink, black is black ink, colors stay colors.
-
 ![Two studios](assets/two-studios.jpg)
 ![Inside the studio](assets/inside-the-studio.jpg)
 
-The studios are in shops the game keeps closed, with an artist, customers, furniture and lights.
+## How to get a tattoo
 
+1. Open the map. On the left, choose the Nosee Ink symbol and pick one of the two studios. It is marked on the map. (VISE. With ViceHook, look for the two tattoo signs on the map or use the Nosee Ink app on your phone.)
+2. Walk into the studio.
+3. **Hold the right mouse button (LT on Xbox, L2 on PlayStation)** to focus the artist. Keep holding it and press **Shift (A / Cross)** on **Get tattooed**.
+4. Choose a design, put it where you want it and confirm. All keys are shown at the bottom right of the screen.
+
+![On the map](assets/on-the-map.jpg)
 ![Phone app](assets/phone-app.jpg)
+
+## No studio needed with the Nosee Mod Menu
+
+**With the free Nosee Mod Menu you can use Nosee Ink anywhere, without going to a studio.** It is a separate mod: https://github.com/NoseeMods/nosee-mod-menu/releases/latest
+
+Press **Delete** (controller: press the right stick + D-pad left), open **Nosee Ink** and choose **Get tattooed right here**. The same page marks the studios on the map, opens your picture folder and removes tattoos.
+
+![Nosee Mod Menu](assets/mod-menu.jpg)
+
+## How to add your own designs
+
+Put PNG, JPG or WEBP pictures in the folder `nosee_ink/User`. With VISE it is next to `vise_core.dll`, with ViceHook it is in the mods folder. White is no ink, black is black ink, colors stay colors. The pictures appear under **User**. A folder inside it becomes a pack of its own.
+
+![Your own designs](assets/your-own-designs.jpg)
+
+## What you need
+
+- GTA VI **1.0.2.1** (Xbox build). VODKA is not required: LarpCity, LarpMoreBetter and other launchers work too, as long as VISE or ViceHook runs on them.
+- **VISE version: VISE 0.9.8 or newer. Please use the newest one:** https://github.com/letilav0/VISE/releases/latest . With older ones the studios are missing from the list on the map and the phone app may not appear.
+- **ViceHook version: the newest ViceHook** (0.28.1 at least): https://github.com/0x000NULL/vicehook/releases/latest . Copy `ViceLuau.asi` from its `bin` folder into the mods folder. You also need `vicerpf_mods.dll` 0.2.5 or newer in the mods folder (the one in the ViceHook 0.28.1 zip is older and crashes the game): https://github.com/0x000NULL/vicerpf-modloader/releases
+
 ![Pads and loaders](assets/pads-and-loaders.jpg)
 
-You can also remove the tattoos you bought in the game, and bring them back.
-
-## Requirements
-
-| | |
-|---|---|
-| GTA VI | **1.0.2.1** (Xbox build) |
-| For the `-VISE` zip | [VISE](https://github.com/letilav0/VISE) **0.6.2** or newer, with VODKA |
-| For the `-ViceHook` zip | [ViceHook](https://github.com/0x000NULL/vicehook) **0.28.1** or newer with `ViceLuau.asi` from its `bin` folder, and `vicerpf_mods.dll` from [vicerpf-modloader](https://github.com/0x000NULL/vicerpf-modloader/releases) **0.2.5** or newer, all in the mods folder. The `vicerpf_mods.dll` in the ViceHook 0.28.1 zip is older and crashes the game at the start |
-
-[Nosee Mod Menu](https://github.com/NoseeMods/nosee-mod-menu) is optional: with it you can start a tattoo anywhere, not only in a studio.
-
-## Installation
+## Install
 
 1. Close the game.
-2. Take the zip for your loader from [Releases](../../releases/latest) and unpack the **whole** zip.
-3. Start `NoseeInkSetup.exe` and press Enter. It takes one to three minutes.
+2. Unpack the whole zip.
+3. Start `NoseeInkSetup.exe`. Press Enter to install.
+4. It shows for which launcher it installs. Press Enter, or choose another one (see below). It takes one to three minutes.
+5. Start the game with that launcher and load your story.
 
-The setup copies your saves to `Documents\Nosee Ink\Backups` first. It builds the rooms and the small pictures from your own game files, so the zip holds nothing of the game. Windows may warn about it because it is not signed; its source is in [`source/setup`](source/setup) and in the zip.
+**It worked when** the Nosee Ink app is on your phone and the two studios are on the map.
 
-**Uninstall:** start the setup again and type `U`. Your tattoo list and your own pictures stay.
+### Which launcher do you play with?
 
-## In the game
+VODKA is not needed. The mod goes to the place where VISE or ViceHook is, so install that for your launcher first.
 
-- Both studios are on the map and in the Nosee Ink app on your phone. Walk in, look at the artist and choose **Get tattooed**.
-- The keys are shown at the bottom right of the screen. Keyboard, Xbox and PlayStation controllers work.
-- Your own pictures go in `nosee_ink\User`, inside the VODKA folder (VISE) or the mods folder (ViceHook).
-- On ViceHook the studios use the game's own tattoo sign on the map, and the app on the phone has a picture but no name. It does not appear next to a VISE mod that adds an app of its own to the phone.
+| Launcher | What to do in the setup |
+|---|---|
+| VODKA | Found by itself. Press Enter. |
+| LarpMoreBetter (LMB) | Type the folder with `larp-launcher.exe` in it. |
+| LarpCity (larp) | Type the path of `larp.exe`, for example `D:/Games/Larp/bin/larp.exe`. |
+| VIctory, ReVIctory, darner | With ViceHook they are found by themselves. With VISE, type the path of the program that runs the game. |
+| Any other | Type the path of the program (`.exe`) that runs the game. |
+
+- **More than one launcher on your PC?** The setup lists them with numbers. Type the number of the one you play with. Do you use two? Run the setup once for each.
+- **The setup asks for GTA VI?** Type the folder with `data.rpf` and `packs.rpf` in it.
+- **How to get a path:** hold Shift, right-click the file or folder, choose *Copy as path*, then right-click in the setup window to paste.
+
+The setup copies your saves first and builds the studios from your own game files. Windows may warn because it is not signed; the source is on GitHub. To remove the mod, start the setup again and type U.
+
+## Works with other mods
+
+- Trainers and other mods with a menu work beside it. While you place a tattoo, the keys belong to Nosee Ink only.
+- Your tattoos from the game's own shops stay as they are until you take them off yourself.
+- Not tested yet: Leonida Outfitters. If you use both, tell me how it goes.
+
+## Something does not work?
+
+- **No phone app, no studios on the map:** update VISE or ViceHook first. Then check that you installed into the folder your launcher starts the game from.
+- **You are in the studio and nothing happens:** hold the right mouse button (LT / L2) to focus the artist.
+- **Still a problem?** Tell me here: https://github.com/NoseeMods/nosee-ink/issues . Write what happens and which launcher you use, and drop your log file into the box: `vise.log` beside `vise_core.dll`, or `ViceHook.log` in the mods folder. It can hold your Windows user name, so have a look at it first.
+
+**Thank you to everyone who reports problems to us. You make this mod better.**
 
 ## Licence
 
