@@ -145,11 +145,20 @@ def unpack_designs(src, out):
     return len(names)
 
 
+def part(name):
+    """A part of "files". The zip with both versions keeps what they have in common once, in "shared" beside their folders."""
+    own = os.path.join(HERE, 'files', name)
+    both = os.path.join(os.path.dirname(HERE), 'shared', name)
+    if not os.path.exists(own) and not os.path.exists(both):
+        raise Stop(f'"{name}" is missing. Unpack the whole zip first, then start the setup from there.')
+    return own if os.path.exists(own) else both
+
+
 def make(host, game, work):
     """Everything that has to be installed, in a folder laid out like the target."""
-    where, files = layout(host), os.path.join(HERE, 'files')
-    if not os.path.isdir(files):
-        raise Stop('The folder "files" is missing. Unpack the whole zip first, then start the setup from there.')
+    where = layout(host)
+    for n in ('designs', 'data', 'pictures', 'nosee_ink.asi', 'scripts'):
+        part(n)
     rpf9.OYUN = game
     p = lambda key, *more: os.path.join(work, *where[key].split('/'), *more)
     for key in where:
@@ -157,13 +166,13 @@ def make(host, game, work):
     os.makedirs(p('scripts', 'nosee_ink'), exist_ok=True)
     say('Unpacking the designs ...')
     os.makedirs(p('data', 'maske'), exist_ok=True)
-    unpack_designs(os.path.join(files, 'designs'), p('data', 'maske'))
-    for n in os.listdir(os.path.join(files, 'data')):
-        shutil.copyfile(os.path.join(files, 'data', n), p('data', n))
-    for n in os.listdir(os.path.join(files, 'pictures')):
-        shutil.copyfile(os.path.join(files, 'pictures', n), p('scripts', 'nosee_ink', n))
-    shutil.copyfile(os.path.join(files, 'nosee_ink.asi'), p('plugin', 'nosee_ink.asi'))
-    shutil.copytree(os.path.join(files, 'scripts'), p('scripts'), dirs_exist_ok=True)
+    unpack_designs(part('designs'), p('data', 'maske'))
+    for n in os.listdir(part('data')):
+        shutil.copyfile(os.path.join(part('data'), n), p('data', n))
+    for n in os.listdir(part('pictures')):
+        shutil.copyfile(os.path.join(part('pictures'), n), p('scripts', 'nosee_ink', n))
+    shutil.copyfile(part('nosee_ink.asi'), p('plugin', 'nosee_ink.asi'))
+    shutil.copytree(part('scripts'), p('scripts'), dirs_exist_ok=True)
     say('Building the studios from your game ...')
     import studyolar
     quiet, sys.stdout = sys.stdout, io.StringIO()
@@ -176,7 +185,7 @@ def make(host, game, work):
     govde.build(p('data', 'govde.bin'))
     say('Drawing the list of the in-game tattoos (this is the long part) ...')
     import onizleme
-    onizleme.build(os.path.join(files, 'data', 'oyun_desenleri.txt'), p('scripts', 'nosee_ink'), lambda n, of: print(f'  {n} of {of}', end='\r', flush=True))
+    onizleme.build(os.path.join(part('data'), 'oyun_desenleri.txt'), p('scripts', 'nosee_ink'), lambda n, of: print(f'  {n} of {of}', end='\r', flush=True))
     say(' ' * 40)
 
 
