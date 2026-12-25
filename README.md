@@ -64,7 +64,7 @@ Put PNG, JPG or WEBP pictures in the folder `nosee_ink/User`. With VISE it is ne
 
 ## What you need
 
-- GTA VI **1.0.2.1** (Xbox build). I made and tested the mod with VODKA, but you do not need VODKA: it should work with the other launchers too (LarpCity, LarpMoreBetter and more), as long as VISE or ViceHook runs on them.
+- GTA VI **1.0.2.1** (Xbox build). Any launcher that VISE or ViceHook runs on is fine: VODKA, LarpMoreBetter, LarpCity and more.
 - **VISE version: VISE 0.9.8 or newer. Please use the newest one:** https://github.com/letilav0/VISE/releases/latest . With older ones the studios are missing from the list on the map and the phone app may not appear.
 - **ViceHook version: the newest ViceHook** (0.28.1 at least): https://github.com/0x000NULL/vicehook/releases/latest . Copy `ViceLuau.asi` from its `bin` folder into the mods folder. You also need `vicerpf_mods.dll` 0.2.5 or newer in the mods folder (the one in the ViceHook 0.28.1 zip is older and crashes the game): https://github.com/0x000NULL/vicerpf-modloader/releases
 
@@ -82,7 +82,7 @@ Put PNG, JPG or WEBP pictures in the folder `nosee_ink/User`. With VISE it is ne
 
 ### Which launcher do you play with?
 
-I made this mod with VODKA, but it should work with the others too. If it does not work with yours, tell me on GitHub. The mod goes to the place where VISE or ViceHook is, so install that for your launcher first.
+If it does not work with your launcher, tell me on GitHub. The mod goes to the place where VISE or ViceHook is, so install that for your launcher first.
 
 | Launcher | What to do in the setup |
 |---|---|
