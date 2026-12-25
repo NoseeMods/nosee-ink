@@ -48,7 +48,7 @@ Nosee Ink opens two tattoo studios in GTA VI. Put any tattoo on Jason and Lucia:
 ![On the map](assets/on-the-map.jpg)
 ![Phone app](assets/phone-app.jpg)
 
-## No studio needed with the Nosee Mod Menu
+## You do not have to go to the studio: Nosee Mod Menu
 
 **With the free Nosee Mod Menu you can use Nosee Ink anywhere, without going to a studio.** It is a separate mod: https://github.com/NoseeMods/nosee-mod-menu/releases/latest
 
