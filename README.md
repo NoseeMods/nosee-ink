@@ -80,6 +80,16 @@ Put PNG, JPG or WEBP pictures in the folder `nosee_ink/User`. With VISE it is ne
 
 **It worked when** the Nosee Ink app is on your phone and the two studios are on the map.
 
+### Rather no .exe?
+
+`Nosee-Ink-0.3.5-Python.zip` in [Releases](../../releases/latest) has the same setup as open Python files. You can read every line before you run it. It has both versions, VISE and ViceHook.
+
+1. Install [Python 3.12](https://www.python.org/downloads/) (64-bit).
+2. Close the game and unpack the whole zip.
+3. Open the folder `VISE` or `ViceHook` and start `Setup.cmd`. The first time it downloads two packages, numpy and Pillow, into a folder beside it.
+
+[What the setup does, step by step](source/setup/acik/WHAT-THE-SETUP-DOES.md) · [Cleanup: how to remove the mod and old files](source/setup/acik/CLEANUP.md)
+
 ### Which launcher do you play with?
 
 If it does not work with your launcher, tell me on GitHub. The mod goes to the place where VISE or ViceHook is, so install that for your launcher first.
