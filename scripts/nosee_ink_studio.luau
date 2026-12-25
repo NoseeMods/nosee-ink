@@ -1,4 +1,4 @@
--- Nosee Ink 0.3.4, the studios: two shops of the city whose doors are closed in the game become tattoo studios with furniture,
+-- Nosee Ink 0.3.5, the studios: two shops of the city whose doors are closed in the game become tattoo studios with furniture,
 -- light, an artist, customers, signs and a mark on the map. Written in the subset shared by Luau and plain Lua, so it can
 -- be tested outside the game. The rooms, signs and floors are models made by the setup from the player's own game files.
 
@@ -356,7 +356,7 @@ local function use(i)
 end
 local RING, RING_POWER, KEY, KEY_POWER = 2.2, 7000, 2.4, 16000
 local talk = { start = nil, mode = 0, row = nil, turn = nil, cam = nil, look = 0 } -- mode: of Nosee Ink, 0 while no tattoo session runs
-local crew = { shop = nil, look = 1.5, list = {}, late = {}, out = {}, told = false }
+local crew = { shop = nil, look = 1.5, list = {}, late = {}, lost = {}, out = {}, quiet = {}, told = false } -- lost: asked for and not found in time
 local decor = { shop = nil, clock = 0, look = 0, told = false, items = {}, held = {}, late = {} }
 decor.look = 1.5 -- an earlier load of this script may have deleted its objects just now
 local lit, lit_near, lit_in, lamp_error = nil, false, 0, false
@@ -1104,6 +1104,11 @@ local function taken(h) -- somebody who already has a place in the shop, or is o
             return true
         end
     end
+    for _, o in ipairs(crew.quiet) do
+        if o.h == h then
+            return true
+        end
+    end
     return false
 end
 local function person_near(x, y, z, r)
@@ -1140,6 +1145,8 @@ local function send_home(h)
 end
 -- People of ours in the shop whom nobody knows of (they came later than they were waited for): sent home.
 local ours = nil
+-- The whole room is gone through within some seconds, a few places at a time. Only the closest person to a place is named,
+-- so the places lie close together.
 local function send_strays_home()
     for _, s in ipairs(crew.list) do
         if s.asked then
@@ -1154,26 +1161,32 @@ local function send_strays_home()
         for _, name in ipairs(LOOKS) do
             ours[tostring(vise.mm3_64(name))] = true
         end
+        ours[tostring(vise.mm3_64("s_m_x_dt_tattoopatron_00"))] = true
+    end
+    for i = #crew.lost, 1, -1 do -- did not come in time: may stand in the street unseen
+        local s = crew.lost[i]
+        local h = find_person(s)
+        s.wait = s.wait - 0.25
+        if h then
+            vise.log("[nosee_ink_studio] gec gelen gonderildi " .. tostring(s.name))
+            send_home(h)
+        end
+        if h or s.wait <= 0 then
+            table.remove(crew.lost, i)
+        end
     end
     local a = ANCHOR[crew.shop]
     local c, n = math.cos(math.rad(a[4])), math.sin(math.rad(a[4]))
-    local gone = 0
-    for right = -2, 2 do
-        for deep = 0.5, 5.5 do
-            local h, model = person_near(a[1] + right * c - deep * n, a[2] + right * n + deep * c, a[3] + 1.3, 1.2)
-            if h ~= nil and ours[model] then
-                local _, x, y, z = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", h, true)
-                if type(x) == "number" then
-                    local dx, dy = x - a[1], y - a[2]
-                    vise.log(string.format("[nosee_ink_studio] sahipsiz %s sag %.1f ic %.1f yukari %.1f", model, dx * c + dy * n, dy * c - dx * n, z - a[3]))
-                end
-                send_home(h)
-                gone = gone + 1
-            end
+    local wide, long = math.floor(ROOM.side), math.floor(ROOM.deep)
+    local across = 2 * wide + 1
+    for _ = 1, 5 do
+        crew.sweep = ((crew.sweep or -1) + 1) % (across * long)
+        local right, deep = crew.sweep % across - wide, crew.sweep // across + 0.5
+        local h, model = person_near(a[1] + right * c - deep * n, a[2] + right * n + deep * c, a[3] + 1.3, 1.2)
+        if h ~= nil and ours[model] then
+            vise.log(string.format("[nosee_ink_studio] sahipsiz kisi gonderildi %s sag %.1f ic %.1f", model, right, deep))
+            send_home(h)
         end
-    end
-    if gone > 0 then
-        vise.log("[nosee_ink_studio] sahipsiz kisi gonderildi: " .. gone)
     end
 end
 -- The other one of Jason and Lucia, when they come along. They are the game's own: never made, kept or taken away here, only
@@ -1208,7 +1221,15 @@ local function clear_crew()
         send_home(o.h)
     end
     crew.out = {}
-    crew.shop, crew.list, crew.told, crew.look = nil, {}, false, 1.5
+    for _, q in ipairs(crew.quiet) do
+        mate.release(q)
+    end
+    crew.quiet = {}
+    for _, s in ipairs(crew.lost) do
+        s.wait = 30
+        crew.late[#crew.late + 1] = s
+    end
+    crew.shop, crew.list, crew.lost, crew.sweep, crew.told, crew.look = nil, {}, {}, nil, false, 1.5
 end
 local function start_crew(i)
     clear_crew()
@@ -1344,24 +1365,38 @@ local function calm(s)
     s.rest = 3 -- seconds before the next look, so that the scenario can begin
 end
 local function settle(s, h)
-    s.h, s.asked, s.tries, s.clock, s.frozen = h, nil, 0, 0, nil
+    s.h, s.asked, s.tries, s.clock, s.frozen, s.unseen, s.lifted = h, nil, 0, 0, nil, nil, nil
     call("ENTITY::SET_ENTITY_VISIBLE", "h,b->", h, true)
     call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", h, true, true)
     befriend(h)
     call("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", h, true)
     call("PED::SET_PED_CAN_RAGDOLL", "h,b->", h, false)
     call("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", s.model)
-    local ok, x, y = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", h, true)
-    if ok and type(x) == "number" and math.sqrt((x - s.x) ^ 2 + (y - s.y) ^ 2) > 0.3 then
+    local ok, x, y, z = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", h, true)
+    if ok and type(x) == "number" and (math.sqrt((x - s.x) ^ 2 + (y - s.y) ^ 2) > 0.3 or type(z) == "number" and math.abs(z - s.z) > 0.3) then
         call("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", h, s.x, s.y, s.z, false, false, false, 0)
         call("ENTITY::SET_ENTITY_HEADING", "h,f32->", h, s.head)
-        vise.log(string.format("[nosee_ink_studio] kisi yerine kondu %s, %.1f m", tostring(s.name), math.sqrt((x - s.x) ^ 2 + (y - s.y) ^ 2)))
+        vise.log(string.format("[nosee_ink_studio] kisi yerine kondu %s, %.1f m, yukari %.1f", tostring(s.name), math.sqrt((x - s.x) ^ 2 + (y - s.y) ^ 2), (tonumber(z) or s.z) - s.z))
     end
     if s.coming then
         s.under_way = false -- walks in from the street
     else
         act(s)
     end
+end
+-- The furniture comes after the people, and what appears where somebody stands may lift them onto it: the artist stood in
+-- the air behind the counter. Looked at all the time; true when they were put back on the floor.
+local function on_the_floor(s, z)
+    if type(z) ~= "number" or s.frozen or s.legs ~= nil or s.sat ~= nil or (s.rest or 0) > 0 or math.abs(z - s.z) < 0.35 then
+        return false
+    end
+    s.lifted = (s.lifted or 0) + 1
+    if s.lifted > 20 then
+        return false -- something keeps them there: not for ever
+    end
+    vise.log(string.format("[nosee_ink_studio] kisi yere indirildi %s, yukari %.2f", tostring(s.name), z - s.z))
+    calm(s)
+    return true
 end
 -- Customers. They walk in straight lines (the game knows no ways inside a shop that was closed), given relative to a
 -- piece of the furniture because that is the only form of this order that is known to work.
@@ -1726,6 +1761,10 @@ local function see_off(me)
         local there, exists = call("ENTITY::DOES_ENTITY_EXIST", "h->b", o.h)
         if there and exists == false then
             table.remove(crew.out, i)
+        elseif upset(o.h) then -- nobody who can not be hurt fights in the street
+            vise.log("[nosee_ink_studio] kavga eden musteri gonderildi")
+            send_home(o.h)
+            table.remove(crew.out, i)
         elseif not ok or type(x) ~= "number" or (o.clock > 90 or math.sqrt((x - me.x) ^ 2 + (y - me.y) ^ 2) > 35) and not in_sight(x, y) then
             send_home(o.h)
             table.remove(crew.out, i)
@@ -1882,6 +1921,103 @@ function mate.look(me)
         mate.keep(s, x, y)
     end
 end
+-- Nobody fights in the shop, whoever they are and wherever it began: people of the game who bring a fight in, or start one
+-- here, let it go, walk out by the door and are the game's own again. crew.quiet: those on the way out.
+function mate.stop(q)
+    call("TASK::CLEAR_PED_TASKS_IMMEDIATELY", "h,b,b->", q.h, true, true)
+    befriend(q.h)
+    q.legs, q.under_way, q.clock = { INSIDE, FRONT }, false, 0
+end
+function mate.release(q)
+    if q.group ~= nil then
+        call("PED::SET_PED_RELATIONSHIP_GROUP_HASH", "h,u32->", q.h, q.group)
+    end
+    call("PED::SET_PED_COMBAT_ATTRIBUTES", "h,i32,b->", q.h, 46, true)
+    call("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", q.h, false)
+end
+function mate.peace(me)
+    local a = ANCHOR[crew.shop]
+    local function place(h) -- right, into the shop, whether that is in the room
+        local ok, x, y, z = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", h, true)
+        if not ok or type(x) ~= "number" or type(z) ~= "number" then
+            return nil
+        end
+        local right, deep = in_shop(x, y)
+        return right, deep, deep > -0.3 and deep < ROOM.deep + 0.5 and math.abs(right) < ROOM.side + 0.3 and math.abs(z - a[3] - 1) < 2
+    end
+    for i = #crew.quiet, 1, -1 do
+        local q = crew.quiet[i]
+        local ok, there = call("ENTITY::DOES_ENTITY_EXIST", "h->b", q.h)
+        local ok2, dead = call("ENTITY::IS_ENTITY_DEAD", "h->b", q.h)
+        local right, deep, inside = place(q.h)
+        q.clock = q.clock + 0.25
+        if ok and there == false or ok2 and dead == true or right == nil then
+            table.remove(crew.quiet, i)
+        elseif q.out ~= nil then -- in the street: kept calm until they are some steps away
+            q.out = q.out + 0.25
+            if inside then
+                q.out = nil
+                mate.stop(q)
+            elseif upset(q.h) then
+                mate.stop(q)
+                q.out = 0
+                call("TASK::TASK_WANDER_STANDARD", "h,f32,i32->", q.h, 10.0, 0)
+            elseif q.out > 12 then
+                mate.release(q)
+                table.remove(crew.quiet, i)
+            elseif q.out % 1 == 0 then
+                befriend(q.h)
+            end
+        elseif upset(q.h) then
+            mate.stop(q)
+        elseif not inside and deep < -0.8 then
+            q.out = 0
+            call("TASK::CLEAR_PED_TASKS", "h,b,b->", q.h, true, true)
+            call("TASK::TASK_WANDER_STANDARD", "h,f32,i32->", q.h, 10.0, 0)
+        elseif not q.under_way or q.clock > 12 or math.sqrt((right - q.leg[1]) ^ 2 + (deep - q.leg[2]) ^ 2) < 0.6 then
+            if #q.legs == 0 then
+                q.legs = { INSIDE, FRONT } -- somebody stood in the way: once more
+            end
+            q.under_way = next_leg(q)
+        end
+    end
+    local function look(x, y)
+        local h = person_near(x, y, a[3] + 1.3, 1.2)
+        if h == nil or not upset(h) then
+            return
+        end
+        local ok, mine = call("PLAYER::PLAYER_PED_ID", "->h")
+        local _, _, inside = place(h)
+        if not ok or h == mine or h == mate.partner() or not inside then
+            return
+        end
+        local ok2, group = call("PED::GET_PED_RELATIONSHIP_GROUP_HASH", "h->u32", h)
+        local q = { h = h, z = a[3] + 1, group = ok2 and type(group) == "number" and group or nil }
+        crew.quiet[#crew.quiet + 1] = q
+        mate.stop(q)
+        vise.log("[nosee_ink_studio] dukkanda kavga bitti, disari yuruyor")
+    end
+    if mate.inn then -- who fights the player stands close to them
+        for k = 0, 3 do
+            look(me.x + 1.1 * math.cos(k * math.pi / 2), me.y + 1.1 * math.sin(k * math.pi / 2))
+        end
+    end
+    local c, n = math.cos(math.rad(a[4])), math.sin(math.rad(a[4]))
+    local wide, long = math.floor(ROOM.side), math.floor(ROOM.deep)
+    local across = 2 * wide + 1
+    for _ = 1, 6 do
+        crew.watch = ((crew.watch or -1) + 1) % (across * long)
+        local right, deep = crew.watch % across - wide, crew.watch // across + 0.5
+        look(a[1] + right * c - deep * n, a[2] + right * n + deep * c)
+    end
+    local h = mate.partner()
+    if h ~= nil and upset(h) then -- theirs is only ended, they are not sent away
+        local _, _, inside = place(h)
+        if inside then
+            call("TASK::CLEAR_PED_TASKS", "h,b,b->", h, false, false)
+        end
+    end
+end
 -- Two customers while the player is alone, one while both are there.
 function mate.customers()
     local n, pick, going = 0, nil, 0
@@ -1945,11 +2081,8 @@ local function staff(dt)
     end
     see_off(me)
     mate.look(me)
-    crew.sweep = (crew.sweep or 5) - 0.25
-    if crew.sweep <= 0 then
-        crew.sweep = 5
-        send_strays_home()
-    end
+    mate.peace(me)
+    send_strays_home()
     local guests = mate.customers()
     local here, open = 0, 0
     for _, s in ipairs(crew.list) do
@@ -1957,7 +2090,7 @@ local function staff(dt)
         if s.h ~= nil then
             local ok, there = call("ENTITY::DOES_ENTITY_EXIST", "h->b", s.h)
             local ok2, dead = call("ENTITY::IS_ENTITY_DEAD", "h->b", s.h)
-            local ok3, x, y = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", s.h, true)
+            local ok3, x, y, z = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", s.h, true)
             local gone = ok and there == false
             if gone or ok2 and dead == true or s.legs == nil and ok3 and type(x) == "number" and math.sqrt((x - s.x) ^ 2 + (y - s.y) ^ 2) > 2 then
                 if not gone then
@@ -1980,8 +2113,19 @@ local function staff(dt)
                 if s.rest <= 0 and s.legs == nil and upset(s.h) then
                     vise.log("[nosee_ink_studio] kisi sakinlesti " .. s.name)
                     calm(s)
-                elseif s.clock % 2 == 0 then
+                elseif s.legs ~= nil and upset(s.h) then -- on the way: the fight ends and they walk on
+                    vise.log("[nosee_ink_studio] yoldaki sakinlesti " .. s.name)
+                    call("TASK::CLEAR_PED_TASKS_IMMEDIATELY", "h,b,b->", s.h, true, true)
                     befriend(s.h)
+                    if s.under_way and s.leg ~= nil then
+                        table.insert(s.legs, 1, s.leg)
+                    end
+                    s.under_way, s.held, s.busy, s.exit = false, nil, nil, nil
+                elseif not (ok3 and on_the_floor(s, z)) and s.clock % 2 == 0 then
+                    befriend(s.h)
+                    if not s.unseen then
+                        call("ENTITY::SET_ENTITY_VISIBLE", "h,b->", s.h, true) -- nobody stays unseen
+                    end
                 end
                 vary(s)
                 if s.left ~= nil and not s.frozen then
@@ -2016,6 +2160,7 @@ local function staff(dt)
                 settle(s, h)
             elseif s.asked then
                 if s.clock > 12 then
+                    crew.lost[#crew.lost + 1] = { name = s.name, model = s.model, x = s.x, y = s.y, z = s.z, wait = 60 }
                     s.asked, s.given_up, s.clock = nil, s.tries >= 3, s.tries >= 3 and 0 or s.clock
                 end
             elseif s.clock >= (s.pause or 0) and math.sqrt((me.x - s.x) ^ 2 + (me.y - s.y) ^ 2) > 1.2 and hidden_start(s) then
@@ -2079,6 +2224,60 @@ local function offer(id)
     end
     return false
 end
+-- Some players see the row grey and pressing it does nothing. So the same keys are also read here: near the artist, with
+-- the focus button held, Shift / A / Cross held for a moment. Only while the player looks at the artist: these keys mean
+-- other things everywhere else.
+function talk.at_artist(s, id)
+    local out = buffer.create(16)
+    local ok, yes = call("PLAYER::GET_PLAYER_INTERACTION_TARGET_ENTITY", "i32,buf,b,b->b", id, out, true, true)
+    if ok and yes == true then
+        return buffer.readstring(out, 0, 16) == s.h -- the game says who is focused
+    end
+    local ok2, cx, cy = call("CAMERA::GET_GAMEPLAY_CAM_COORD", "->v3")
+    local ok3, _, _, yaw = call("CAMERA::GET_GAMEPLAY_CAM_ROT", "i32->v3", 2)
+    if not ok2 or not ok3 or type(cx) ~= "number" or type(yaw) ~= "number" then
+        return false
+    end
+    local dx, dy = s.x - cx, s.y - cy
+    local ahead, beside = -math.sin(yaw) * dx + math.cos(yaw) * dy, math.cos(yaw) * dx + math.sin(yaw) * dy
+    return ahead > 0.3 and math.abs(beside) < 0.7 -- metres the look goes past them
+end
+function talk.by_hand(dt, id)
+    local function any(name, keys)
+        for _, k in ipairs(keys) do
+            local ok, yes = pcall(function() return vise.input[name](k) end)
+            if ok and yes == true then
+                return true
+            end
+        end
+        return false
+    end
+    local function game(...) -- a controller VISE does not see is still seen by the game
+        for _, c in ipairs({ ... }) do
+            local ok, yes = call("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, c)
+            if ok and yes == true then
+                return true
+            end
+        end
+        return false
+    end
+    local s, me = crew.list[1], nil
+    if talk.mode == 0 and s ~= nil and s.h ~= nil and s.left == nil then
+        me = where()
+    end
+    local _, pull = pcall(function() return vise.input.pad_axis("LT") end) -- the trigger is an axis
+    local aim = me ~= nil and math.sqrt((me.x - s.x) ^ 2 + (me.y - s.y) ^ 2) < 2.8 and math.abs(me.z - s.z) < 1.5
+        and (any("is_down", { "RMB" }) or type(pull) == "number" and pull > 0.3 or game(0x2B314A1E, 0x51104035)) -- SCRIPT_LT, FRONTEND_LT
+        and talk.at_artist(s, id)
+    local press = aim and (any("is_down", { "LSHIFT", "RSHIFT" }) or any("pad_is_down", { "A" }) or game(0x37933367)) -- SCRIPT_RDOWN
+    if not aim then
+        talk.ready = false
+    elseif not press then
+        talk.ready = true -- a key that was down before does not count
+    end
+    talk.hand = press and talk.ready and (talk.hand or 0) + dt or 0
+    return talk.hand > 0.4
+end
 local function close_row()
     if talk.row ~= nil then
         pcall(vise.gameui.group_close, talk.row)
@@ -2132,6 +2331,12 @@ local function conversation(dt)
             talk.start = nil
             begin()
         end
+        return
+    end
+    if talk.by_hand(dt, id) then -- the row had its chance: it answers at once when it works
+        vise.log("[nosee_ink_studio] satir yanit vermedi, tusla basladi; satir " .. tostring(talk.row ~= nil))
+        close_row()
+        talk.hand, talk.ready, talk.start = 0, false, 2
         return
     end
     if not offer(id) then
@@ -2529,4 +2734,4 @@ if type(vise.on_unload) == "function" then
         clear_crew()
     end)
 end
-vise.log("[nosee_ink_studio] 0.3.4 hazir")
+vise.log("[nosee_ink_studio] 0.3.5 hazir")

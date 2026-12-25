@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.5 (2026-12-25)
+
+### Fixed
+
+- **"Get tattooed" is grey or does not appear.** The mod adds that line to the game's own list, and for some players the game shows it grey or not at all. We could not make it happen here, so there is now a second way that does not need the line: look at the artist from nearby, hold the right mouse button and press Shift (LT + A, L2 + Cross). It only works while you look at the artist in the studio.
+- **An invisible person attacks you in the studio.** People who came later than the mod waited for stayed there unseen. The mod only looked for them in a part of the bigger studio. Now it looks through both whole studios, sends them home, and ends fights of customers who are walking in or out.
+- **The artist stood in the air behind the counter.** The furniture appears after the people and could lift them up. Now they are put back on the floor.
+
+### Changed
+
+- **Controllers.** The mod now reads Xbox and PlayStation controllers (DualSense, DualShock 4, by cable or Bluetooth) in several ways of its own, so it no longer depends on the launcher or the mod loader seeing the controller.
+- **No fights in the studio.** Whoever starts a fight inside, or comes in fighting, stops and leaves.
+- **The setup finds LarpMoreBetter and other launchers by itself**, also when they are only unpacked in a folder of yours. The one you played with last is number 1.
+
 ## 0.3.4 (2026-12-25)
 
 ### Fixed

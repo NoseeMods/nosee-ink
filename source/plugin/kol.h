@@ -1,8 +1,12 @@
 // Nosee Ink: controllers. Xbox ones are read with XInput. PlayStation ones are opened by Vodka itself, through its
-// SDL3.dll: what that knows about them is read here, nothing is opened, closed or updated. The game's own controls are
-// no source: all of them are held back while a tattoo is being placed.
+// SDL3.dll: what that knows about them is read here, nothing is opened, closed or updated. Where the launcher reads them
+// without SDL, as VODKA and larp do for the adaptive triggers, hidkol.h does the same. What none of
+// the three shows is asked for the way the game does (oyunkol.h). The game's own controls are no source: all of them are
+// held back while a tattoo is being placed. Each way tells whether a controller is there, pressed or not.
 #pragma once
 #include "oyun.h"
+#include "hidkol.h"
+#include "oyunkol.h"
 
 namespace kol {
 
@@ -44,7 +48,7 @@ inline void add_xbox(State& s, const XPad& p)
     for (auto& i : k) if (p.buttons & i.x) b |= i.b;
     add(s, b, p.lx / 32768.f, p.ly / 32768.f, p.rx / 32768.f, p.ry / 32768.f, p.lt / 255.f, p.rt / 255.f, XBOX);
 }
-inline void read_xbox(State& s)
+inline bool read_xbox(State& s)
 {
     static XGet get = [] {
         char path[MAX_PATH + 20];
@@ -55,13 +59,15 @@ inline void read_xbox(State& s)
         return m ? reinterpret_cast<XGet>(GetProcAddress(m, "XInputGetState")) : nullptr;
     }();
     static double again[4]{};
-    if (!get) return;
+    if (!get) return false;
+    bool there = false;
     for (DWORD i = 0; i < 4; ++i) {
         if (now_ms() < again[i]) continue; // to ask for one that is not there takes long
         XPad p{};
-        if (get(i, &p) == 0) add_xbox(s, p);
+        if (get(i, &p) == 0) add_xbox(s, p), there = true;
         else again[i] = now_ms() + 2000 + i * 300;
     }
+    return there;
 }
 
 struct Sdl {
@@ -74,12 +80,13 @@ struct Sdl {
     bool (*button)(void*, int);
     int16_t (*axis)(void*, int);
     int (*type)(void*);
+    const char* (*name)(void*);
     bool load(HMODULE m)
     {
         bool ok = true;
         auto f = [&](auto& to, const char* n) { to = reinterpret_cast<std::remove_reference_t<decltype(to)>>(GetProcAddress(m, n)); ok = ok && to; };
         f(lock, "SDL_LockJoysticks"); f(unlock, "SDL_UnlockJoysticks"); f(was_init, "SDL_WasInit"); f(list, "SDL_GetGamepads"); f(free, "SDL_free");
-        f(from, "SDL_GetGamepadFromID"); f(there, "SDL_GamepadConnected"); f(button, "SDL_GetGamepadButton"); f(axis, "SDL_GetGamepadAxis"); f(type, "SDL_GetGamepadType");
+        f(from, "SDL_GetGamepadFromID"); f(there, "SDL_GamepadConnected"); f(button, "SDL_GetGamepadButton"); f(axis, "SDL_GetGamepadAxis"); f(type, "SDL_GetGamepadType"); f(name, "SDL_GetGamepadName");
         return ok;
     }
 };
@@ -95,17 +102,17 @@ inline void add_sdl(State& s, const Sdl& d, void* pad)
     const int t = d.type(pad); // 4 to 6: PlayStation 3, 4 and 5
     add(s, b, a[0], -a[1], a[2], -a[3], a[4], a[5], t >= 4 && t <= 6 ? SONY : XBOX);
 }
-inline void read_sdl_now(State& s)
+inline bool read_sdl_now(State& s)
 {
     static uint32_t ids[8];
     static int n = 0;
     static double again = 0;
     if (!g_sdl_ok) {
         const HMODULE m = GetModuleHandleA("SDL3.dll");
-        if (!m) return;
+        if (!m) return false;
         g_sdl_ok = g_sdl.load(m) ? 1 : -1;
     }
-    if (g_sdl_ok < 0 || !(g_sdl.was_init(0x2000) & 0x2000)) return; // SDL_INIT_GAMEPAD
+    if (g_sdl_ok < 0 || !(g_sdl.was_init(0x2000) & 0x2000)) return false; // SDL_INIT_GAMEPAD
     if (now_ms() >= again) {
         again = now_ms() + 1000;
         int k = 0;
@@ -114,19 +121,56 @@ inline void read_sdl_now(State& s)
         for (int i = 0; l && i < k && n < 8; ++i) ids[n++] = l[i];
         if (l) g_sdl.free(l);
     }
-    if (!n) return;
+    if (!n) return false;
+    bool there = false;
     g_sdl.lock();
-    for (int i = 0; i < n; ++i) if (void* p = g_sdl.from(ids[i])) if (g_sdl.there(p)) add_sdl(s, g_sdl, p); // only those Vodka has opened
+    for (int i = 0; i < n; ++i) if (void* p = g_sdl.from(ids[i])) if (g_sdl.there(p)) {
+        const char* name = g_sdl.name(p);
+        if (name && !strcmp(name, "VISE Virtual Controller")) continue; // the keyboard, played as a controller
+        add_sdl(s, g_sdl, p), there = true;
+    } // only those Vodka has opened
     g_sdl.unlock();
+    return there;
 }
-inline void read_sdl(State& s)
+inline bool read_sdl(State& s)
 {
-    __try { read_sdl_now(s); } __except (EXCEPTION_EXECUTE_HANDLER) { g_sdl_ok = -1; }
+    __try { return read_sdl_now(s); } __except (EXCEPTION_EXECUTE_HANDLER) { g_sdl_ok = -1; return false; }
 }
-inline void read(bool front)
+inline void add_hid(State& s, const hidkol::Pad& p)
+{
+    constexpr uint32_t k[12] = {X, A, B, Y, LB, RB, 0, 0, 0, 0, LS, RS}, hat[9] = {UP, UP | RIGHT, RIGHT, RIGHT | DOWN, DOWN, DOWN | LEFT, LEFT, LEFT | UP, 0};
+    uint32_t b = hat[p.hat];
+    for (int i = 0; i < 12; ++i) if (p.b >> i & 1) b |= k[i];
+    add(s, b, p.lx, -p.ly, p.rx, -p.ry, p.l2, p.r2, SONY);
+}
+inline bool read_hid(State& s)
+{
+    hidkol::Pad p[hidkol::kMost];
+    const int n = hidkol::read(p, hidkol::kMost);
+    for (int i = 0; i < n; ++i) add_hid(s, p[i]);
+    return n > 0;
+}
+inline void add_game(State& s, const oyunkol::Pad& p)
+{
+    constexpr uint32_t k[14] = {0, 0, A, B, X, Y, UP, DOWN, LEFT, RIGHT, LB, RB, LS, RS}; // in the order of GameInputGamepadButtons
+    uint32_t b = 0;
+    for (int i = 0; i < 14; ++i) if (p.b >> i & 1) b |= k[i];
+    add(s, b, p.lx, p.ly, p.rx, p.ry, p.lt, p.rt, XBOX); // whose it is it does not say
+}
+inline bool read_game(State& s)
+{
+    oyunkol::Pad p{};
+    return oyunkol::read(p) && (add_game(s, p), true);
+}
+inline int g_way = 0; // that a controller was found by last: 1 XInput, 2 SDL, 4 its own reports, 8 the game's way
+inline void read(bool front, bool keys = false) // keys: one is down, so what the game's way shows may be the keyboard's
 {
     State s;
-    if (front) read_xbox(s), read_sdl(s);
+    if (front) {
+        int way = int(read_xbox(s)) | int(read_sdl(s)) << 1 | int(read_hid(s)) << 2;
+        if (!way && !keys && read_game(s)) way = 8;
+        if (way && way != g_way) g_way = way, logf("kol var, yol %d", way);
+    }
     if (s.kind && s.kind != g_now.kind) {
         static Kind said = NO_PAD;
         if (said != s.kind) said = s.kind, logf("kol: %s", s.kind == SONY ? "PlayStation" : "Xbox");

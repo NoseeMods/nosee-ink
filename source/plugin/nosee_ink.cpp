@@ -33,7 +33,7 @@
 namespace {
 using namespace yer;
 
-constexpr const char* kVersion = "0.3.4";
+constexpr const char* kVersion = "0.3.5";
 constexpr float kFrame = 1024.f / 976.f; // the picture has an empty border inside its texture
 constexpr float kWhole = 2.9f;           // metres to the camera that shows the whole body
 constexpr float kOpacity = 0.95f;        // of a new tattoo; most of the game's own have this
@@ -1467,6 +1467,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1*)
 {
     vicehook::stop();
+    hidkol::stop();
     poz::end();
     deri::forget();
     g_host = nullptr;

@@ -8,7 +8,7 @@ def walk(o):
     elif isinstance(o, list):
         for v in o: walk(v)
 walk(json.load(open('D:/GT6/vodka/profiles/natives.1.0.2.1.json', encoding='utf-8')))
-ids = {int(x, 16) for x in re.findall(r'0x[0-9A-F]{16}', open('D:/GT6/menu-calisma/vicehook/src/sdk/abi/natives.txt').read())}
+ids = {int(x, 16) for x in re.findall(r'0x[0-9A-F]{16}', open('D:/Noseemods/Nosee Mod Menu/vicehook/src/sdk/abi/natives.txt').read())}
 names = set()
 for f in ('nosee_ink', 'nosee_ink_phone', 'nosee_ink_studio'):
     names |= set(re.findall(r'"([A-Z]+::[A-Z_0-9]+)"', open(f'{H}/../betik/{f}.luau', encoding='utf-8').read()))

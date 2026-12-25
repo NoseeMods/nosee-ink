@@ -5,7 +5,7 @@
 <p align="center"><b>Two tattoo studios for GTA VI. 2,393 tattoos, anywhere on Jason and Lucia.</b></p>
 
 <p align="center">
-<img alt="Version 0.3.4" src="https://img.shields.io/badge/version-0.3.4-e286d2?style=for-the-badge">
+<img alt="Version 0.3.5" src="https://img.shields.io/badge/version-0.3.5-e286d2?style=for-the-badge">
 <img alt="GTA VI 1.0.2.1" src="https://img.shields.io/badge/GTA_VI-1.0.2.1-9058c0?style=for-the-badge">
 <img alt="VISE" src="https://img.shields.io/badge/VISE-0.9.8%2B-6a3d9a?style=for-the-badge">
 <img alt="ViceHook" src="https://img.shields.io/badge/ViceHook-0.28.1%2B-6a3d9a?style=for-the-badge">
@@ -42,7 +42,7 @@ Nosee Ink opens two tattoo studios in GTA VI. Put any tattoo on Jason and Lucia:
 
 1. Open the map. On the left, choose the Nosee Ink symbol and pick one of the two studios. It is marked on the map. (VISE. With ViceHook, look for the two tattoo signs on the map or use the Nosee Ink app on your phone.)
 2. Walk into the studio.
-3. **Hold the right mouse button (LT on Xbox, L2 on PlayStation)** to focus the artist. Keep holding it and press **Shift (A / Cross)** on **Get tattooed**.
+3. **Hold the right mouse button (LT on Xbox, L2 on PlayStation)** to focus the artist. Keep holding it and press **Shift (A / Cross)** on **Get tattooed**. If the line is grey or missing, look at the artist from nearby and press the same buttons.
 4. Choose a design, put it where you want it and confirm. All keys are shown at the bottom right of the screen.
 
 ![On the map](assets/on-the-map.jpg)
@@ -87,7 +87,7 @@ I made this mod with VODKA, but it should work with the others too. If it does n
 | Launcher | What to do in the setup |
 |---|---|
 | VODKA | Found by itself. Press Enter. |
-| LarpMoreBetter (LMB) | Type the folder with `larp-launcher.exe` in it. |
+| LarpMoreBetter (LMB) | The setup finds it by itself. If it does not, type the folder with `larp-launcher.exe` in it. |
 | LarpCity (larp) | Type the path of `larp.exe` in the folder where you unpacked it, for example `C:/Larp/bin/larp.exe`. |
 | VIctory, ReVIctory, darner | With ViceHook they are found by themselves. With VISE, type the path of the program that runs the game. |
 | Any other | Type the path of the program (`.exe`) that runs the game. |

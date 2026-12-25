@@ -147,7 +147,7 @@ inline bool sample() // false: another window is in front
     const bool ours = o_async && w && GetWindowThreadProcessId(w, &pid) && pid == GetCurrentProcessId();
     bool any = false;
     for (int i = 0; i < kCount; ++i) g_raw[i] = ours ? o_async(kKeys[i]) : SHORT(0), any |= g_raw[i] < 0;
-    kol::read(ours);
+    kol::read(ours, any);
     if (any) g_device = kol::NO_PAD;
     else if (kol::g_now.kind) g_device = kol::g_now.kind;
     for (int i = 0; i < kCount; ++i) if (kol::key(kKeys[i], g_placing)) g_raw[i] = SHORT(0x8000);

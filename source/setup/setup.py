@@ -29,7 +29,7 @@ from PIL import Image  # noqa: E402
 
 import rpf9  # noqa: E402
 
-VERSION = '0.3.4'
+VERSION = '0.3.5'
 BUSY = ('vodka.exe', 'game_scarlett_master.exe', 'larp.exe', 'larp-znver5.exe', 'darner.exe', 'victory.exe', 'victory-amd.exe', 'revictory.exe', 'vesper.exe', 'dilih.exe')
 LIST = 'installed.json'
 WHERE = 'oyun.txt'       # tells the plugin where the game is; it reads the game's own tattoos from there
@@ -116,6 +116,46 @@ def known_folders(host, paths):
     return first + ([('VODKA', vodka)] if host == 'VISE' else []) + later + [('VODKA', vodka)]
 
 
+SKIP = {'windows', 'program files', 'program files (x86)', 'programdata', '$recycle.bin', 'system volume information', 'recovery', 'perflogs', 'node_modules'}
+
+
+def drives():
+    """The built-in disks of this computer"""
+    k = ctypes.WinDLL('kernel32')
+    return [d for d in (f'{c}:\\' for c in 'CDEFGHIJKLMNOPQRSTUVWXYZ') if k.GetDriveTypeW(d) == 3]
+
+
+def search(good, seconds=8, depth=3):
+    """Launchers that are only unpacked somewhere, such as LarpMoreBetter, tell nobody where they are: so the folders near
+    the top of the disks are looked through, the upper ones first, and not for long. good() says what is looked for."""
+    home, end = os.environ.get('USERPROFILE', ''), time.monotonic() + seconds
+    todo = [(os.path.join(home, d), 1) for d in ('Desktop', 'Downloads', 'Documents')] if home else []
+    todo += [(d, 0) for d in drives()]
+    found = []
+    while todo and time.monotonic() < end:
+        folder, level = todo.pop(0)
+        try:
+            inside = [e.path for e in os.scandir(folder) if e.is_dir(follow_symlinks=False) and e.name.lower() not in SKIP and not e.name.startswith(('.', '$'))
+                      and not any(w in e.name.lower() for w in ('backup', 'yedek'))]
+        except OSError:
+            continue
+        for p in inside:
+            if q := good(p):
+                root = runner_root(q)
+                found.append(('LarpMoreBetter' if os.path.isfile(os.path.join(root, 'lmb.toml')) else os.path.basename(root), q))
+            elif level + 1 < depth:
+                todo.append((p, level + 1))
+    return found
+
+
+def last_played(host, folder):
+    """When this copy last ran, from its log"""
+    try:
+        return os.path.getmtime(os.path.join(folder, 'vise.log' if host == 'VISE' else 'ViceHook.log'))
+    except OSError:
+        return 0
+
+
 def find_target(host, given, asks):
     def there(*names):
         """Looks in the folder itself and where launchers keep things around it; gives the folder that has them all.
@@ -133,10 +173,12 @@ def find_target(host, given, asks):
             return os.path.abspath(q)
         raise Stop(f'{host} was not found in {given}.')
     found = []
-    for name, p in known_folders(host, launcher()):
+    say('Looking for your launchers...')
+    for name, p in known_folders(host, launcher()) + search(good):
         q = p and good(p)
         if q and os.path.normcase(os.path.abspath(q)) not in [os.path.normcase(f) for _, f in found]:
             found.append((name, os.path.abspath(q)))
+    found.sort(key=lambda f: -last_played(host, f[1]))      # the one played last comes first
     if not asks:
         if found:
             return found[0][1]

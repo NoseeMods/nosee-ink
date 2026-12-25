@@ -1,4 +1,4 @@
--- Nosee Ink 0.3.4, the phone app: how far the two studios are, which way, and a mark on the map for the chosen one.
+-- Nosee Ink 0.3.5, the phone app: how far the two studios are, which way, and a mark on the map for the chosen one.
 -- The tile is on the home screen of the game's own phone. The app is drawn into a picture of its own, which the phone shows
 -- in place of its screen; closing gives the phone its screen back. Written in the subset shared by Luau and plain Lua.
 
@@ -95,6 +95,36 @@ end
 
 -- Keys and pad ---------------------------------------------------------------
 
+-- A controller VISE does not see is still seen by the game: its own controls are asked then. Keys and the mouse move those
+-- as well, so one that goes on while a key is down, or just was, is not the controller.
+local CONTROLS = {
+    left = { 0x1AF81D9E, 0xAD7FCC5B, 0xA65EBAB4 }, -- SCRIPT_PAD_LEFT, GAME_MENU_LEFT, FRONTEND_LEFT
+    right = { 0x82A9B758, 0x65F9EC5B, 0xDEB34313 },
+    ok = { 0x37933367, 0x43DBF61F, 0xC7B5340A }, -- SCRIPT_RDOWN, GAME_MENU_ACCEPT, FRONTEND_ACCEPT
+    back = { 0x22A3B800, 0x308588E6, 0x156F7119 }, -- SCRIPT_RRIGHT, GAME_MENU_CANCEL, FRONTEND_CANCEL
+}
+local KEYS = { "UP", "DOWN", "LEFT", "RIGHT", "RETURN", "BACK", "ESCAPE", "SPACE", "TAB", "LSHIFT", "RSHIFT", "LCTRL", "LALT", "PAGEUP", "PAGEDOWN",
+    "MOUSE1", "MOUSE2", "MOUSE3", "MOUSE4", "MOUSE5" }
+for i = 65, 90 do
+    KEYS[#KEYS + 1] = string.char(i)
+end
+local by_game = { on = false, key = 0 } -- on: VISE sees none; key: seconds a key still counts as down
+local function look_for_pad(dt)
+    local ok, kind = pcall(function()
+        return vise.input.pad_type()
+    end)
+    by_game.on = not (ok and type(kind) == "string" and kind ~= "none")
+    by_game.key = math.max(0, by_game.key - dt)
+    if by_game.on then
+        for _, k in ipairs(KEYS) do
+            local fine, down = pcall(vise.input.is_down, k)
+            if fine and down == true then
+                by_game.key = 0.5
+                break
+            end
+        end
+    end
+end
 local function held(name)
     local down = false
     for _, k in ipairs(BUTTONS[name][1]) do
@@ -107,6 +137,15 @@ local function held(name)
         local ok, v = pcall(vise.input.pad_is_down, b)
         if ok and v == true then
             down, app.pad = true, true
+        end
+    end
+    if not down and by_game.on and by_game.key <= 0 then
+        for _, c in ipairs(CONTROLS[name]) do
+            local ok, v = call("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, c)
+            if ok and v == true then
+                down, app.pad = true, true
+                break
+            end
         end
     end
     return down
@@ -383,6 +422,9 @@ vise.on_tick(function(dt)
     if not app.open then
         -- the press that closed it must not reach the phone as well
         app.quiet = app.quiet - dt
+        if app.back_held then
+            look_for_pad(dt)
+        end
         app.back_held = app.back_held and held("back")
         if app.quiet > 0 or app.back_held then
             phone_off()
@@ -395,6 +437,8 @@ vise.on_tick(function(dt)
     elseif screen.phone ~= nil and not vise.native.handle_valid(screen.phone) then
         return close("telefon degisti")
     end
+    look_for_pad(dt)
+    local left, right, ok, back = pressed("left"), pressed("right"), pressed("ok"), pressed("back") -- before the controls are held back
     phone_off()
     if not screen.on then
         attach()
@@ -407,7 +451,6 @@ vise.on_tick(function(dt)
         seen.look = 0.2
         look_round()
     end
-    local left, right, ok, back = pressed("left"), pressed("right"), pressed("ok"), pressed("back")
     if back then
         return close("geri")
     elseif left ~= right then
@@ -429,4 +472,4 @@ if type(vise.on_unload) == "function" then
         end
     end)
 end
-log("0.3.4 hazir")
+log("0.3.5 hazir")
