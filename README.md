@@ -102,7 +102,7 @@ The setup copies your saves first and builds the studios from your own game file
 
 - Trainers and other mods with a menu work beside it. While you place a tattoo, the keys belong to Nosee Ink only.
 - Your tattoos from the game's own shops stay as they are until you take them off yourself.
-- Leonida Outfitters: tested together with 2.2.0. Both work, and your Nosee Ink tattoos stay. They are only hidden while its own Tattoo Parlor page is open.
+- **Leonida Outfitters: works together with Nosee Ink without problems** (tested with 2.2.0). Your Nosee Ink tattoos stay. They are only hidden while its own Tattoo Parlor page is open.
 
 ## Something does not work?
 
