@@ -147,7 +147,7 @@ inline std::vector<int> g_unmark;
 inline Shown g_shown[2];
 inline bool g_changed[2]{}, g_phone_on = false, g_watch = false, g_quit = false, g_phone_open = false;
 inline std::condition_variable g_wake;
-inline std::thread g_worker;
+inline std::thread& g_worker = *new std::thread; // never destroyed: the game may close without stop(), and destroying a running thread ends in abort()
 inline std::string g_scripts;
 inline vise_handle_t g_events[9];
 

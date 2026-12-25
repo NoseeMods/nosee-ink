@@ -1,4 +1,4 @@
--- Nosee Ink 0.3.2, the phone app: how far the two studios are, which way, and a mark on the map for the chosen one.
+-- Nosee Ink 0.3.3, the phone app: how far the two studios are, which way, and a mark on the map for the chosen one.
 -- The tile is on the home screen of the game's own phone. The app is drawn into a picture of its own, which the phone shows
 -- in place of its screen; closing gives the phone its screen back. Written in the subset shared by Luau and plain Lua.
 
@@ -28,7 +28,7 @@ local BUTTONS = {
 
 local app = { open = false, pick = 1, marked = nil, age = 0, quiet = 0, back_held = false, was = {}, pad = false, pic = nil, metric = true }
 local screen = { id = nil, phone = nil, own = nil, on = false, drawn = 0, free_in = nil }
-local tile = { ui = nil, id = nil, wait = 3, tries = 0 }
+local tile = { ui = nil, id = nil, wait = 3, tries = 0, told = nil }
 local seen = { dist = {}, turn = {}, look = 0, clock = "" }
 
 local function call(name, sig, ...)
@@ -343,14 +343,16 @@ local function put_tile(dt)
         pcall(tile.ui.update)
     end
     tile.wait = tile.wait - dt
-    if tile.id ~= nil or tile.wait > 0 or tile.tries >= 5 then
+    if tile.id ~= nil or tile.wait > 0 or tile.off then
         return
     end
-    tile.wait, tile.tries = 4, tile.tries + 1
+    -- It never gives up: while the game loads, VISE 0.9.5 and later run this without the game and refuse every try.
+    tile.tries = tile.tries + 1
+    tile.wait = tile.tries < 30 and 4 or 15
     if tile.ui == nil then
         local ok, ui = pcall(require, "game_ui")
         if not ok or type(ui) ~= "table" or type(ui.phone) ~= "table" then
-            tile.tries = 5
+            tile.off = true
             return log("game_ui yok: " .. tostring(ui))
         end
         tile.ui = ui
@@ -361,7 +363,11 @@ local function put_tile(dt)
         tile.id = id
         log("uygulama telefonda")
     else
-        log("uygulama eklenemedi: " .. tostring(ok and why or id))
+        local text = tostring(ok and why or id)
+        if text ~= tile.told then -- once for each reason
+            tile.told = text
+            log("uygulama eklenemedi: " .. text)
+        end
     end
 end
 
@@ -423,4 +429,4 @@ if type(vise.on_unload) == "function" then
         end
     end)
 end
-log("0.3.2 hazir")
+log("0.3.3 hazir")

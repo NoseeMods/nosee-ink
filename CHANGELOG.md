@@ -1,0 +1,27 @@
+# Changelog
+
+## 0.3.3 (2026-12-25)
+
+Thank you for all the reports. This update fixes them, and here is what went wrong.
+
+### Fixed
+
+- **No Nosee Ink app on the phone.** When the game took long to load, VISE told our script that the phone was not ready yet. The script asked five times and then gave up for good. Now it keeps trying until the app is there.
+- **Studios missing on the map.** The marks on the map gave up in the same way. They keep trying too.
+- **"I am in the studio but I can't do anything."** You start by holding the right mouse button (LT / L2), and nothing said so. The game also often focused a customer instead of the artist behind the counter, and then "Get tattooed" did not appear. Now it appears whoever in the shop you focus, and the descriptions explain it step by step.
+- **The door did not open.** If you stood close to the door while the furniture was still loading, the new door was taken for one that was already open, and never moved. Now each door half knows where it stands. The mod also checks by itself that the door really is open. If it is stuck, it tries again, then takes the door away, and if you still cannot get through it puts you on the other side.
+- **No artist.** An artist who dies, runs away or does not come is replaced within seconds, also while you are watching. If the game does not deliver the artist, somebody else takes over.
+- **The setup only looked for VODKA.** It now lists every launcher it finds, and you type a number. If yours is not in the list, type its folder or the path of the program that runs the game. LarpMoreBetter, LarpCity, VIctory and others work this way.
+- **No in-game tattoos without VODKA.** The game's own 2,100 tattoos were only found through VODKA's settings. The setup now writes down where your game is.
+- **The game could crash while closing** when ViceHook was installed. A part of the mod was still running when the game shut down.
+- Furniture that the game takes away is put back.
+
+### New
+
+- **Both studios are in the list on the map**, under the Nosee Ink symbol. Choose one and it is marked. Needs VISE 0.9.8 or newer.
+- **Nosee Mod Menu:** mark a studio on the map, or choose "Get tattooed right here" and start without a studio.
+- The studios now have names: Nosee Ink Northside and Nosee Ink Beachside.
+
+### Please update
+
+Use the newest VISE or ViceHook. The list on the map does not work with VISE before 0.9.8.

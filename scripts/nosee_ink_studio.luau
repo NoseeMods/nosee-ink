@@ -1,4 +1,4 @@
--- Nosee Ink 0.3.2, the studios: two shops of the city whose doors are closed in the game become tattoo studios with furniture,
+-- Nosee Ink 0.3.3, the studios: two shops of the city whose doors are closed in the game become tattoo studios with furniture,
 -- light, an artist, customers, signs and a mark on the map. Written in the subset shared by Luau and plain Lua, so it can
 -- be tested outside the game. The rooms, signs and floors are models made by the setup from the player's own game files.
 
@@ -588,6 +588,41 @@ local function start_decor(i)
     end
     decor.shop, decor.told, decor.clock = i, false, 0
 end
+-- The closed doors of the game are hidden again should they be back.
+local function shut_out()
+    for _, d in ipairs(SHUT[decor.shop][7]) do
+        local ok, h = call("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", d[2], d[3], d[4], 0.5, vise.mm3_64(d[1]), 0, false)
+        local ok2, seen = false, nil
+        if ok and type(h) == "string" and vise.native.handle_valid(h) and not decor.held[h] then -- in the second studio ours is of the same model
+            ok2, seen = call("ENTITY::IS_ENTITY_VISIBLE", "h->b", h)
+        end
+        if ok2 and seen == true then
+            call("ENTITY::CREATE_MODEL_HIDE", "v3,f32,u64,b,b->", d[2], d[3], d[4], 1.0, vise.mm3_64(d[1]), true, false)
+            vise.log("[nosee_ink_studio] oyunun kapisi geri gelmis, yine gizlendi: " .. d[1])
+        end
+    end
+end
+-- When all is in place, one piece after the other is looked at, each about every six seconds: one that the game has taken
+-- away meanwhile is made again (five times at most).
+local function missing()
+    decor.at = (decor.at or 0) % #decor.items + 1
+    local s = decor.items[decor.at]
+    if decor.at == 1 then
+        shut_out()
+    end
+    if s.h == nil or (s.again or 0) >= 5 then
+        return false
+    end
+    local ok, there = call("ENTITY::DOES_ENTITY_EXIST", "h->b", s.h)
+    if not ok or there ~= false then
+        return false
+    end
+    vise.log("[nosee_ink_studio] esya yenileniyor " .. s.name)
+    decor.held[s.h] = nil
+    s.h, s.asked, s.called, s.given_up, s.swung, s.tries, s.again = nil, nil, nil, nil, nil, 0, (s.again or 0) + 1
+    decor.told, decor.clock = false, 0
+    return true
+end
 -- A few models are on their way at once, and only one object is made at a time; after a long frame there is a pause. Nothing is put where the player stands.
 local function furnish(dt)
     local want = furnished and lit ~= nil and ANCHOR[lit] ~= nil and lit or nil
@@ -617,7 +652,7 @@ local function furnish(dt)
     if want == nil then
         return
     end
-    if decor.told then
+    if decor.told and not missing() then
         return
     end
     decor.clock = decor.clock + 0.05
@@ -755,32 +790,125 @@ end
 -- The studio on the map and the minimap: the N of the logo, in the game's own list of tattoo shops
 local STYLE_TATTOO = 0x3A9ED049 -- BLIP_STYLE_STORE_TATTOO
 local WHITE = 0x3E772F40 -- the game's blip modifier that only sets a white colour
-local pin = { ui = nil, ids = {}, wait = 3, tries = 0 }
+local pin = { ui = nil, ids = {}, wait = 3, tries = 0, told = nil }
+local function pin_trouble(what, why)
+    local text = what .. tostring(why)
+    if text ~= pin.told then -- once for each reason
+        pin.told = text
+        vise.log("[nosee_ink_studio] " .. text)
+    end
+    if string.find(text, "unavailable", 1, true) then
+        pin.tries = pin.tries - 1 -- the game is not ready yet: says nothing about the icon
+    end
+end
+-- A row of our own in the list left of the pause map, with both studios in it. The game fills its own list of tattoo shops
+-- from its map script and takes no marks of ours there. A blip of the row's style is seen only through the row, so these are
+-- beside the ones above, not in their place. ViceHook has no such rows.
+local listed = { row = nil, style = nil, ids = {}, wait = 2, tries = 0, told = nil }
+local NAMES = { "Nosee Ink Northside", "Nosee Ink Beachside" }
+local function gone(id) -- loading a save may have cleared it
+    local ok, x, y = call("MAP::GET_BLIP_COORDS", "i32->v3", id)
+    return ok and type(x) == "number" and x == 0 and y == 0
+end
+local function unlist()
+    if pin.ui == nil then
+        return
+    end
+    for _, id in pairs(listed.ids) do
+        pcall(pin.ui.map.remove_blip, id)
+    end
+    listed.ids = {}
+    if listed.style ~= nil then
+        pcall(pin.ui.map.remove_style, "nosee_ink_list")
+    end
+    if listed.row ~= nil then
+        pcall(pin.ui.map.remove_row, "nosee_ink_row")
+    end
+    listed.row, listed.style = nil, nil
+end
+-- Before VISE 0.9.8 the row comes up but its panel keeps what the row before it showed ("strip update skipped").
+-- vise.version() says 0.2.0 in all of them, so this looks for app_dot, which came with the repair.
+local function rows_work()
+    local ok, found = pcall(function() return type(vise.gameui.phone.app_dot) == "function" end)
+    return ok and found
+end
+local function list_them(dt)
+    if listed.works == nil then
+        listed.works = rows_work()
+    end
+    local map = pin.ui ~= nil and pin.ui.map or nil
+    if not listed.works or map == nil or pin.sprite == nil or type(map.row) ~= "function" or type(map.style) ~= "function" then
+        return
+    end
+    listed.wait = listed.wait - dt
+    if listed.wait > 0 or where() == nil then
+        return
+    end
+    listed.wait = listed.tries < 12 and 5 or 20
+    local function trouble(what, ok, why, got)
+        local text = what .. tostring(ok and why or got)
+        listed.tries = listed.tries + 1
+        if text ~= listed.told then
+            listed.told = text
+            vise.log("[nosee_ink_studio] liste: " .. text)
+        end
+    end
+    if listed.row == nil then
+        local ok, row, why = pcall(map.row, "nosee_ink_row", { label = "Nosee Ink Tattoos", image = "nosee_ink/harita_n.png" })
+        if not ok or type(row) ~= "number" then
+            return trouble("satir olmadi: ", ok, why, row)
+        end
+        listed.row = row
+    end
+    if listed.style == nil then
+        local ok, style, why = pcall(map.style, "nosee_ink_list", { sprite = pin.sprite, category = listed.row })
+        if not ok or type(style) ~= "number" then
+            return trouble("tur olmadi: ", ok, why, style)
+        end
+        listed.style = style
+    end
+    for i, p in ipairs(SHUT) do
+        if listed.ids[i] ~= nil and gone(listed.ids[i]) then
+            pcall(map.remove_blip, listed.ids[i])
+            listed.ids[i] = nil
+        end
+        if listed.ids[i] == nil then
+            local ok, id, why = pcall(map.blip, { x = p[4], y = p[5], z = p[6] }, { style = listed.style, text = NAMES[i] })
+            if not ok or type(id) ~= "number" then
+                return trouble("isaret olmadi: ", ok, why, id)
+            end
+            listed.ids[i] = id
+            vise.log("[nosee_ink_studio] listede: K" .. i .. " " .. id)
+        end
+    end
+    listed.tries = 0
+end
 local function unpin()
     if pin.ui == nil then
         return
     end
+    unlist()
     for _, id in pairs(pin.ids) do
         pcall(pin.ui.map.remove_blip, id)
     end
     pin.ids = {}
     pcall(pin.ui.map.remove_sprite, "nosee_ink_n")
+    pin.sprite = nil
 end
 local function on_map(dt)
     if pin.ui ~= nil then
         pcall(pin.ui.update)
     end
     pin.wait = pin.wait - dt
-    if pin.wait > 0 or pin.tries >= 6 or where() == nil then
+    if pin.wait > 0 or pin.off or where() == nil then
         return
     end
-    pin.wait = 5
+    pin.wait = pin.tries < 12 and 5 or 20 -- it never gives up
     local missing = {}
     for i in ipairs(SHUT) do
         local id = pin.ids[i]
-        if id ~= nil then -- loading a save may have cleared it
-            local ok, x, y = call("MAP::GET_BLIP_COORDS", "i32->v3", id)
-            if ok and type(x) == "number" and x == 0 and y == 0 then
+        if id ~= nil then
+            if gone(id) then
                 pcall(pin.ui.map.remove_blip, id)
                 pin.ids[i] = nil
             end
@@ -796,7 +924,7 @@ local function on_map(dt)
     if pin.ui == nil then
         local ok, ui = pcall(require, "game_ui")
         if not ok or type(ui) ~= "table" or type(ui.map) ~= "table" then
-            pin.tries = 6
+            pin.off = true
             return vise.log("[nosee_ink_studio] harita: game_ui yok: " .. tostring(ui))
         end
         pin.ui = ui
@@ -812,15 +940,16 @@ local function on_map(dt)
     end
     local ok, sprite, why = pcall(map.sprite, "nosee_ink_n", look)
     if not ok or sprite == nil then
-        return vise.log("[nosee_ink_studio] harita simgesi olmadi: " .. tostring(ok and why or sprite))
+        return pin_trouble("harita simgesi olmadi: ", ok and why or sprite)
     end
+    pin.sprite = sprite
     -- The game's own style, not one made from it: blip_data.zmt has it always shown on the pause map, among the tattoo
     -- shops. With a style of our own the icon was only on the minimap.
     for _, i in ipairs(missing) do
         local p = SHUT[i]
-        local ok3, id, why3 = pcall(map.blip, { x = p[4], y = p[5], z = p[6] }, { style = STYLE_TATTOO, sprite = sprite, text = "Nosee Ink" })
+        local ok3, id, why3 = pcall(map.blip, { x = p[4], y = p[5], z = p[6] }, { style = STYLE_TATTOO, sprite = sprite, text = NAMES[i] })
         if not ok3 or id == nil then
-            return vise.log("[nosee_ink_studio] harita isareti olmadi: K" .. i .. " " .. tostring(ok3 and why3 or id))
+            return pin_trouble("harita isareti olmadi: K" .. i .. " ", ok3 and why3 or id)
         end
         call("0x40E921D099D2C9B5", "i32,u32->b", id, WHITE) -- BLIP_ADD_MODIFIER: not in the shops' colour
         pin.ids[i] = id
@@ -1031,6 +1160,13 @@ local function start_crew(i)
         call("STREAMING::REQUEST_MODEL", "u64->", vise.mm3_64(d[1]))
     end
     crew.shop, crew.age = i, 0
+end
+-- No artist, no tattoo: when the game does not bring theirs, somebody else takes the place, and the next time theirs again.
+local STAND_IN = vise.mm3_64("s_m_x_dt_tattoopatron_00")
+local function stand_in(s)
+    s.own = s.own or s.model
+    s.model = s.model == s.own and STAND_IN or s.own
+    vise.log("[nosee_ink_studio] dovmeci gelmedi, sirada " .. (s.model == s.own and "kendisi" or "yedek"))
 end
 -- They count as the player's own people and neither fight nor run. The game may forget this, so it is said again and again.
 local function befriend(h)
@@ -1547,7 +1683,8 @@ local function hidden_start(s)
     end
     -- Those who are in the shop from the start: from this far nobody makes them out behind the glass. A game loaded inside
     -- the shop begins with them.
-    return off > 25 or crew.age < 5 or not in_sight(s.x, s.y)
+    -- The artist does not wait long for the player to look away: without them there is no tattoo.
+    return off > 25 or crew.age < 5 or not in_sight(s.x, s.y) or s.left == nil and s.clock >= (s.pause or 0) + 3
 end
 function mate.partner()
     local ok, h = call("PLAYER::_GET_PARTNER_PED", "->h")
@@ -1779,6 +1916,11 @@ local function staff(dt)
         elseif s.held_back then
             s.held_back = nil
             newcomer(s, math.random(20, 60))
+        elseif s.given_up and s.left == nil then -- without the artist there is no tattoo: tried again, for as long as it takes
+            if s.clock >= 5 then
+                stand_in(s)
+                s.given_up, s.tries, s.clock = nil, 0, 0
+            end
         elseif not s.given_up then
             open = open + 1
             if s.left ~= nil and talk.mode ~= 0 and not s.asked then
@@ -1793,19 +1935,23 @@ local function staff(dt)
                 settle(s, h)
             elseif s.asked then
                 if s.clock > 12 then
-                    s.asked, s.given_up = nil, s.tries >= 3
+                    s.asked, s.given_up, s.clock = nil, s.tries >= 3, s.tries >= 3 and 0 or s.clock
                 end
             elseif s.clock >= (s.pause or 0) and math.sqrt((me.x - s.x) ^ 2 + (me.y - s.y) ^ 2) > 1.2 and hidden_start(s) then
                 call("STREAMING::REQUEST_MODEL", "u64->", s.model)
                 local ok, loaded = call("STREAMING::HAS_MODEL_LOADED", "u64->b", s.model)
-                if ok and loaded == true then
+                s.vain = (s.vain or 0) + 0.25
+                if s.left == nil and s.vain > 20 then -- the model does not load, or the game refuses
+                    s.given_up, s.clock, s.vain = true, 0, 0
+                elseif ok and loaded == true then
                     pace.last = "kisi " .. tostring(s.name or s.model)
                     local ok2, queued = call("VISE::_CREATE_PED", "u64,v3,f32->i32", s.model, s.x, s.y, s.z, s.head)
                     if ok2 and queued ~= 0 then
-                        s.asked, s.tries, s.clock = true, s.tries + 1, 0
+                        s.asked, s.tries, s.clock, s.vain = true, s.tries + 1, 0, 0
                         guests = guests + (s.left ~= nil and 1 or 0)
                     elseif not ok2 then
-                        s.given_up = true
+                        s.given_up, s.clock = true, 0
+                        vise.log("[nosee_ink_studio] kisi istenemedi " .. tostring(s.name) .. ": " .. tostring(queued))
                     end
                 end
             end
@@ -1816,7 +1962,7 @@ local function staff(dt)
         vise.log(string.format("[nosee_ink_studio] kisiler K%d gelen=%d gelmeyen=%d", want, here, #crew.list - here))
     end
 end
--- Focusing the artist (right mouse button, LT, L2) adds the row "Get tattooed" to the game's own list beside "Greet".
+-- Focusing the artist or anybody else in the shop (right mouse button, LT, L2) adds the row "Get tattooed" to the game's own list beside "Greet".
 -- The game picks its button: A, Cross, or Shift on the keyboard.
 local FOCUSING = "0xF8F71B7DE5AE4019" -- PLAYER::_IS_PLAYER_FREE_FOCUSING, not known by its name
 local TAKE = { 0x37933367, 0xC7B5340A } -- SCRIPT_RDOWN, FRONTEND_ACCEPT: the game's own word for A
@@ -1838,9 +1984,19 @@ local function offer(id)
     if talk.mode ~= 0 or s == nil or s.h == nil or s.left ~= nil or not focusing(id) then
         return false
     end
+    -- The game picks who is focused, and that is often a customer who stands closer than the artist behind the counter.
     local out = buffer.create(16)
     local ok, yes = call("PLAYER::GET_PLAYER_INTERACTION_TARGET_ENTITY", "i32,buf,b,b->b", id, out, true, true)
-    return ok and yes == true and buffer.readstring(out, 0, 16) == s.h
+    if not ok or yes ~= true then
+        return false
+    end
+    local who = buffer.readstring(out, 0, 16)
+    for _, o in ipairs(crew.list) do
+        if o.h == who then
+            return true
+        end
+    end
+    return false
 end
 local function close_row()
     if talk.row ~= nil then
@@ -1963,6 +2119,115 @@ end
 -- metres to the right when open. The door of the second studio turns instead, away from the one who comes, like a door that is pushed.
 local DOORS = { prop_am_door_com_06a_l = -0.96, prop_am_door_com_06a_r = 0.96, prop_am_door_com_01a_l = "turns" }
 local door = { open = 0, wide = false, look = 0, side = 1 } -- side 1: turns into the shop
+-- Where a door belongs that stands open that far: x, y, heading
+local function door_place(s, open)
+    local ease = open * open * (3 - 2 * open) -- starts and stops softly
+    local way = DOORS[s.name]
+    if way == "turns" then
+        local head = s.head + door.side * ease * math.rad(88)
+        return s.x, s.y, math.atan2(math.sin(head), math.cos(head))
+    end
+    local back = ROOM.back * math.min(1, open * 8) -- first a little into the shop, so that they pass behind the windows
+    return s.x + math.cos(s.head) * way * ease - math.sin(s.head) * back, s.y + math.sin(s.head) * way * ease + math.cos(s.head) * back, s.head
+end
+local function no_doors(why)
+    for _, s in ipairs(decor.items) do
+        if DOORS[s.name] ~= nil and s.h ~= nil then
+            drop_piece(s.h)
+            decor.held[s.h] = nil
+            s.h, s.given_up = nil, true -- a new one the next time the shop is furnished
+        end
+    end
+    vise.log("[nosee_ink_studio] kapi kaldirildi: " .. why)
+end
+-- Nobody may ever stand before a door that does not open, whatever went wrong. So the game is asked, not our own notes: while
+-- the door should stand open, does it? Is there a second one, or the game's own? If it cannot be moved it goes, and a player who
+-- still walks against something in the open doorway is set down behind it.
+local guard = { look = 0, push = 0 }
+local function walks() -- the player holds a direction
+    for _, k in ipairs({ "W", "A", "S", "D", "UP", "DOWN", "LEFT", "RIGHT" }) do
+        local ok, v = pcall(vise.input.is_down, k)
+        if ok and v == true then
+            return true
+        end
+    end
+    for _, k in ipairs({ "LX", "LY" }) do
+        local ok, v = pcall(function() return vise.input.pad_axis(k) end)
+        if ok and type(v) == "number" and math.abs(v) > 0.4 then
+            return true
+        end
+    end
+    return false
+end
+local function guard_door(dt)
+    if not door.wide or door.open < 1 then
+        guard.look, guard.push, guard.x = 0.5, 0, nil
+        return
+    end
+    guard.look = guard.look - dt
+    if guard.look > 0 then
+        return
+    end
+    guard.look = 0.5
+    shut_out()
+    for _, s in ipairs(decor.items) do
+        if DOORS[s.name] ~= nil then
+            for _, mission in ipairs({ true, false }) do
+                local ok, h = call("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", s.x, s.y, s.z, 0.3, s.model, 0, mission)
+                if ok and type(h) == "string" and vise.native.handle_valid(h) and h ~= s.h and not s.asked then
+                    drop_piece(h)
+                    vise.log("[nosee_ink_studio] ikinci kapi kaldirildi " .. s.name)
+                end
+            end
+        end
+        if DOORS[s.name] ~= nil and s.h ~= nil then
+            local x, y, head = door_place(s, 1)
+            local ok, rx, ry = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", s.h, true)
+            local ok2, turned = call("ENTITY::GET_ENTITY_HEADING", "h->f32", s.h)
+            local off = ok and type(rx) == "number" and type(ry) == "number" and math.sqrt((rx - x) ^ 2 + (ry - y) ^ 2) or 0
+            if ok2 and type(turned) == "number" then
+                off = math.max(off, 1 - math.cos(turned - head))
+            end
+            s.bad = off > 0.15 and (s.bad or 0) + 1 or 0
+            if s.bad >= 4 then
+                no_doors("acilmiyor")
+                break
+            elseif s.bad > 0 then
+                s.swung = nil -- once more
+            else
+                call("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", s.h, false, false, false)
+            end
+        end
+    end
+    -- Walking against the open doorway and getting nowhere?
+    local a, me = ANCHOR[decor.shop], where()
+    local ok, ped = call("PLAYER::PLAYER_PED_ID", "->h")
+    local ok2, h = false, nil
+    if ok then
+        ok2, h = call("ENTITY::GET_ENTITY_HEADING", "h->f32", ped)
+    end
+    if me == nil or not ok2 or type(h) ~= "number" then
+        return
+    end
+    local c, n = math.cos(math.rad(a[4])), math.sin(math.rad(a[4]))
+    local side, deep = (me.x - a[1]) * c + (me.y - a[2]) * n - ROOM.door, -(me.x - a[1]) * n + (me.y - a[2]) * c
+    local ahead = math.sin(h) * n + math.cos(h) * c -- 1: faces into the shop, -1: out of it
+    local moved = guard.x ~= nil and math.sqrt((me.x - guard.x) ^ 2 + (me.y - guard.y) ^ 2) or 9
+    guard.x, guard.y = me.x, me.y
+    if talk.mode ~= 0 or math.abs(side) > 0.7 or math.abs(deep) > 1 or ahead * deep > -0.0001 or math.abs(ahead) < 0.6 or moved > 0.12 or not walks() then
+        guard.push = 0
+        return
+    end
+    guard.push = guard.push + 0.5
+    if guard.push == 2 then
+        no_doors("oyuncu gecemiyor")
+    elseif guard.push >= 3.5 then
+        local to = deep < 0 and 1.3 or -1.3
+        put(a[1] + ROOM.door * c - to * n, a[2] + ROOM.door * n + to * c, me.z)
+        guard.push, guard.x = 0, nil
+        vise.log("[nosee_ink_studio] oyuncu kapidan gecirildi")
+    end
+end
 local function swing(dt)
     if decor.shop == nil then
         door.open, door.wide, door.side = 0, false, 1
@@ -1985,7 +2250,7 @@ local function swing(dt)
             return true
         end
         local me = where()
-        if me ~= nil and talk.mode == 0 then
+        if me ~= nil then
             door.wide = near(me.x, me.y)
         end
         local function look(h, stays)
@@ -2016,29 +2281,25 @@ local function swing(dt)
         end
     end
     local to = door.wide and 1 or 0
-    if door.open == to then
-        return
-    end
-    door.open = to > door.open and math.min(1, door.open + dt * (ROOM.reach and 2.4 or 1.6)) or math.max(0, door.open - dt)
+    door.open = to == door.open and to or to > door.open and math.min(1, door.open + dt * (ROOM.reach and 2.4 or 1.6)) or math.max(0, door.open - dt)
     for _, s in ipairs(decor.items) do
-        local way = DOORS[s.name]
-        local ease = door.open * door.open * (3 - 2 * door.open) -- starts and stops softly
-        if way == "turns" and s.h ~= nil then
-            local head = s.head + door.side * ease * math.rad(88)
-            call("ENTITY::_SET_ENTITY_COORDS_AND_HEADING_NO_OFFSET", "h,v3,f32,b,b,f32->", s.h, s.x, s.y, s.z,
-                math.atan2(math.sin(head), math.cos(head)), false, false, 0)
-        elseif way ~= nil and s.h ~= nil then
-            local back = ROOM.back * math.min(1, door.open * 8) -- first a little into the shop, so that they pass behind the windows
-            local ok, _, _, z = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", s.h, true)
-            if ok and type(z) == "number" then
-                call("ENTITY::_SET_ENTITY_COORDS_AND_HEADING_NO_OFFSET", "h,v3,f32,b,b,f32->", s.h,
-                    s.x + math.cos(s.head) * way * ease - math.sin(s.head) * back, s.y + math.sin(s.head) * way * ease + math.cos(s.head) * back, z, s.head, false, false, 0)
+        -- Each half knows how far it stands open: one that is made while somebody is already in the doorway starts closed.
+        local way = s.h ~= nil and (s.swung or 0) ~= door.open and DOORS[s.name] or nil
+        if way ~= nil then
+            local x, y, head = door_place(s, door.open)
+            local z = s.z
+            if way ~= "turns" then
+                local ok, _, _, now = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", s.h, true)
+                z = ok and type(now) == "number" and now or s.z
             end
+            call("ENTITY::_SET_ENTITY_COORDS_AND_HEADING_NO_OFFSET", "h,v3,f32,b,b,f32->", s.h, x, y, z, head, false, false, 0)
         end
         if way ~= nil and s.h ~= nil then
             call("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", s.h, door.open == 0, door.open == 0, false)
+            s.swung = door.open
         end
     end
+    guard_door(dt)
 end
 
 -- The shop is no interior for the game: rain does not fall in it, but everybody in it gets wet. They dry instead.
@@ -2141,6 +2402,15 @@ vise.events.on("nosee_ink:state", function(p)
         talk.mode = tonumber(p.mode) or 0
     end
 end)
+-- One part that fails must not stop the others: a fault in the lamps would leave the door shut.
+local faults = {}
+local function part(name, f, ...)
+    local ok, why = pcall(f, ...)
+    if not ok and (faults[name] or 0) < 3 then
+        faults[name] = (faults[name] or 0) + 1
+        vise.log("[nosee_ink_studio] hata " .. name .. ": " .. tostring(why))
+    end
+end
 vise.on_tick(function(dt)
     dt = type(dt) == "number" and dt or 0.016
     if not opened and where() ~= nil then
@@ -2151,20 +2421,21 @@ vise.on_tick(function(dt)
             end
         end
     end
-    watch_frames(dt)
-    dim_lamps(dt, lit or signs.up)
-    draw_lamps(dt)
-    furnish(dt)
-    hang(dt)
-    dress(dt)
-    on_map(dt)
-    sign_glow()
-    staff(dt)
-    conversation(dt)
-    clear_view(dt)
-    swing(dt)
-    loud_radio(dt)
-    keep_dry(dt)
+    part("watch_frames", watch_frames, dt)
+    part("dim_lamps", dim_lamps, dt, lit or signs.up)
+    part("draw_lamps", draw_lamps, dt)
+    part("furnish", furnish, dt)
+    part("hang", hang, dt)
+    part("dress", dress, dt)
+    part("on_map", on_map, dt)
+    part("list_them", list_them, dt)
+    part("sign_glow", sign_glow)
+    part("staff", staff, dt)
+    part("conversation", conversation, dt)
+    part("clear_view", clear_view, dt)
+    part("swing", swing, dt)
+    part("loud_radio", loud_radio, dt)
+    part("keep_dry", keep_dry, dt)
 end)
 if type(vise.on_unload) == "function" then
     pcall(vise.on_unload, function()
@@ -2177,4 +2448,4 @@ if type(vise.on_unload) == "function" then
         clear_crew()
     end)
 end
-vise.log("[nosee_ink_studio] 0.3.2 hazir")
+vise.log("[nosee_ink_studio] 0.3.3 hazir")

@@ -247,7 +247,24 @@ struct File { // closes itself
     }
 };
 
-// Where the game is: Vodka's launcher writes it down.
+inline std::wstring wide(const std::string& v)
+{
+    std::wstring w(size_t(std::max(0, MultiByteToWideChar(CP_UTF8, 0, v.data(), int(v.size()), nullptr, 0))), 0);
+    MultiByteToWideChar(CP_UTF8, 0, v.data(), int(v.size()), w.data(), int(w.size()));
+    return w;
+}
+// Where the game is, as our setup wrote it down (UTF-8, one line). This is the only way under launchers other than Vodka's.
+inline std::wstring noted_folder(const std::string& ours)
+{
+    char b[1024];
+    FILE* f = fopen((ours + "oyun.txt").c_str(), "rb");
+    if (!f) return {};
+    std::string v(b, fread(b, 1, sizeof b, f));
+    fclose(f);
+    v.resize((std::min)(v.size(), v.find_first_of("\r\n")));
+    return wide(v);
+}
+// Where Vodka's launcher says that it is.
 inline std::wstring game_folder()
 {
     wchar_t dir[MAX_PATH]{};
@@ -263,9 +280,7 @@ inline std::wstring game_folder()
         if (t[p] == '\\' && ++p >= t.size()) return {};
         v += t[p];
     }
-    std::wstring w(size_t(std::max(0, MultiByteToWideChar(CP_UTF8, 0, v.data(), int(v.size()), nullptr, 0))), 0);
-    MultiByteToWideChar(CP_UTF8, 0, v.data(), int(v.size()), w.data(), int(w.size()));
-    return w;
+    return wide(v);
 }
 
 inline bool open(const std::wstring& game) // reads the tables of the stores; true if there is any

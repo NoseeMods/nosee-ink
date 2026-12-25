@@ -33,7 +33,7 @@
 namespace {
 using namespace yer;
 
-constexpr const char* kVersion = "0.3.2";
+constexpr const char* kVersion = "0.3.3";
 constexpr float kFrame = 1024.f / 976.f; // the picture has an empty border inside its texture
 constexpr float kWhole = 2.9f;           // metres to the camera that shows the whole body
 constexpr float kOpacity = 0.95f;        // of a new tattoo; most of the game's own have this
@@ -270,7 +270,7 @@ void load_game_designs()
     size_t missing = 0;
     uint64_t any = 0;
     for (const Design& d : g_designs) if (d.texture) { any = d.texture; break; }
-    if (any && oyun_deseni::open(oyun_deseni::game_folder())) {
+    if (any && (oyun_deseni::open(oyun_deseni::noted_folder(g_dir)) || oyun_deseni::open(oyun_deseni::game_folder()))) {
         char line[320], name[64], title[80], group[80];
         while (fgets(line, sizeof line, f)) {
             Design d;

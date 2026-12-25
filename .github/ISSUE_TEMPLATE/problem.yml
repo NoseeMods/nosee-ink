@@ -1,0 +1,41 @@
+name: Report a problem
+description: Something in Nosee Ink does not work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Thank you for reporting. Please update VISE or ViceHook and Nosee Ink first, many problems are gone after that.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens?
+      description: What did you do, and what did you see?
+    validations:
+      required: true
+  - type: dropdown
+    id: loader
+    attributes:
+      label: VISE or ViceHook?
+      options: [VISE, ViceHook, Both are installed, I do not know]
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Of Nosee Ink and of VISE or ViceHook
+      placeholder: Nosee Ink 0.3.3, VISE 0.9.10
+    validations:
+      required: true
+  - type: input
+    id: launcher
+    attributes:
+      label: Launcher
+      placeholder: VODKA, LarpCity, LarpMoreBetter ...
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log file
+      description: Drag the file into this box. VISE writes vise.log next to vise_core.dll. ViceHook writes ViceHook.log in the mods folder. Have a look before you send it, it can hold folder names with your Windows user name.

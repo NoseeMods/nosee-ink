@@ -1,11 +1,11 @@
--- Nosee Ink 0.3.2: tattoos anywhere on the body of Jason and Lucia.
+-- Nosee Ink 0.3.3: tattoos anywhere on the body of Jason and Lucia.
 -- This script is the page in the Nosee Mod Menu, the design panel, the keys, the camera and the hints on screen.
 -- Everything that touches the skin, the clothes and the pose is in plugins\nosee_ink.asi (see eklenti\nosee_ink.cpp).
 -- Needs: scripts\nosee_mod_menu.luau, scripts\lib\ui_kit_draw.luau, scripts\nosee_ink\*.png (previews, buttons)
 
 local Draw = require("ui_kit_draw")
 
-local PAGE, VERSION = "nosee_ink", "0.3.2"
+local PAGE, VERSION = "nosee_ink", "0.3.3"
 local OFF, PANEL, PLACE = 0, 1, 2
 local FOV = 40.0
 
@@ -98,18 +98,32 @@ end
 
 -- The page in the Nosee Mod Menu -------------------------------------------------
 
+-- The two studios, as in nosee_ink_phone.luau: choosing one puts the game's mark on the map there, choosing it again takes it off.
+local STUDIOS = {
+    { id = "kuzey", name = "Nosee Ink Northside", x = -1220.1, y = 683.8, z = 3.3 },
+    { id = "sahil", name = "Nosee Ink Beachside", x = 1981.1, y = -150.6, z = 1.8 },
+}
+local target = { id = nil, look = 0, gone = 0 }
+
 local function send_page()
     local who = s.side == 0 and "Jason" or s.side == 1 and "Lucia" or nil
     local status = not heard and "The plugin does not answer" or who == nil and "The game is loading" or (who .. ": " .. s.count .. (s.count == 1 and " mod tattoo" or " mod tattoos"))
     if heard and s.note ~= "" then
         status = status .. "  |  " .. s.note
     end
-    local items = {
-        { id = "durum", type = "info", label = status },
+    local items = {}
+    for _, p in ipairs(STUDIOS) do
+        items[#items + 1] = {
+            id = p.id, type = "toggle", value = target.id == p.id, label = p.name,
+            help = "Marks this studio on the map and shows the way there. Walk in and talk to the artist to get tattooed.",
+        }
+    end
+    for _, item in ipairs({
         {
-            id = "yap", type = "action", label = "Open the tattoo studio",
-            help = "The character undresses, stands in a T-pose and the design panel opens.",
+            id = "yap", type = "action", label = "Get tattooed right here",
+            help = "No need to go to a studio: tattooing starts where you stand, the same as with the artist.",
         },
+        { id = "durum", type = "info", label = status },
         {
             id = "klasor", type = "action", label = "Open my tattoo folder",
             help = "Put your own pictures here: PNG, JPG or WEBP on white or transparent ground. They appear under User in the studio.",
@@ -127,7 +141,9 @@ local function send_page()
             label = "Remove all in-game tattoos",
             help = "Takes off every tattoo this character got in the game's own studios. A backup is kept.",
         },
-    }
+    }) do
+        items[#items + 1] = item
+    end
     if s.erased > 0 then
         items[#items + 1] = {
             id = "geri_oyun", type = "action", confirm = true,
@@ -136,6 +152,32 @@ local function send_page()
         }
     end
     vise.events.emit("nosee:page", { id = PAGE, title = "Nosee Ink", order = 25, version = VERSION, items = items })
+end
+
+local function mark(p) -- a studio of the list
+    if target.id == p.id then
+        if call("MAP::SET_WAYPOINT_OFF", "->") then
+            target.id = nil
+        end
+    elseif call("HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32,f32,i32->", p.x, p.y, p.z, 0) then
+        target.id, target.look, target.gone = p.id, 3, 0 -- the game takes a moment to know its new mark
+    else
+        say("The map could not be marked")
+    end
+    send_page()
+end
+local function watch_mark(dt) -- reached, or taken off on the map by the player
+    target.look = target.look - dt
+    if target.id == nil or target.look > 0 then
+        return
+    end
+    target.look = 0.5
+    local ok, on = call("MAP::IS_WAYPOINT_ACTIVE", "->b")
+    target.gone = ok and on == false and target.gone + 1 or 0
+    if target.gone >= 3 then
+        target.id = nil
+        send_page()
+    end
 end
 
 -- The camera ---------------------------------------------------------------------
@@ -1398,6 +1440,7 @@ end
 local function tick(dt)
     dt = clamp(tonumber(dt) or 0, 0, 0.25)
     read_keys(dt)
+    watch_mark(dt)
     tidy_sheets(dt)
     hello_in = hello_in - dt
     if not heard and hello_in <= 0 then
@@ -1449,6 +1492,11 @@ end)
 vise.events.on("nosee:set", function(e)
     if type(e) ~= "table" or e.page ~= PAGE then
         return
+    end
+    for _, p in ipairs(STUDIOS) do
+        if e.item == p.id then
+            return mark(p)
+        end
     end
     if not heard then
         return say("The Nosee Ink plugin does not answer")
