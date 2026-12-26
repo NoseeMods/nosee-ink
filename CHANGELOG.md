@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.8 (2026-12-26)
+
+### New
+
+- **Every save has its own tattoos.** What you do in one save no longer changes the others: load a save and Jason and Lucia wear the tattoos they had in it. The same goes for in-game tattoos you took off. Nothing to set up, it also works with autosaves and copied saves.
+
+### Changed
+
+- **A new tattoo now belongs to your progress in the game.** It stays when the game saves, by itself or by you. Load an older save and you have the tattoos from back then.
+- **Your tattoos from before are still there.** Saves made before this update show the tattoos you have now. The first time you add, change or remove one in such a save, that save gets its own list and the others stay as they are.
+
 ## 0.3.7 (2026-12-26)
 
 ### Fixed

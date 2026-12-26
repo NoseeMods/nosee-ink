@@ -5,7 +5,7 @@
 <p align="center"><b>Two tattoo studios for GTA VI. 2,393 tattoos, anywhere on Jason and Lucia.</b></p>
 
 <p align="center">
-<img alt="Version 0.3.7" src="https://img.shields.io/badge/version-0.3.7-e286d2?style=for-the-badge">
+<img alt="Version 0.3.8" src="https://img.shields.io/badge/version-0.3.8-e286d2?style=for-the-badge">
 <img alt="GTA VI 1.0.2.1" src="https://img.shields.io/badge/GTA_VI-1.0.2.1-9058c0?style=for-the-badge">
 <img alt="VISE" src="https://img.shields.io/badge/VISE-0.9.8%2B-6a3d9a?style=for-the-badge">
 <img alt="ViceHook" src="https://img.shields.io/badge/ViceHook-0.28.1%2B-6a3d9a?style=for-the-badge">
@@ -82,7 +82,7 @@ Put PNG, JPG or WEBP pictures in the folder `nosee_ink/User`. With VISE it is ne
 
 ### Rather no .exe?
 
-`Nosee-Ink-0.3.7-Python.zip` in [Releases](../../releases/latest) has the same setup as open Python files. You can read every line before you run it. It has both versions, VISE and ViceHook.
+`Nosee-Ink-0.3.8-Python.zip` in [Releases](../../releases/latest) has the same setup as open Python files. You can read every line before you run it. It has both versions, VISE and ViceHook.
 
 1. Install [Python 3.12](https://www.python.org/downloads/) (64-bit).
 2. Close the game and unpack the whole zip.
@@ -111,6 +111,7 @@ The setup copies your saves first and builds the studios from your own game file
 ## Works with other mods
 
 - Trainers and other mods with a menu work beside it. While you place a tattoo, the keys belong to Nosee Ink only.
+- Every save has its own tattoos. A new tattoo stays when the game saves, by itself or by you.
 - Your tattoos from the game's own shops stay as they are until you take them off yourself.
 - **Leonida Outfitters: works together with Nosee Ink without problems** (tested with 2.2.0). Your Nosee Ink tattoos stay. They are only hidden while its own Tattoo Parlor page is open.
 

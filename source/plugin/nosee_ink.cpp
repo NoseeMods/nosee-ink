@@ -22,6 +22,7 @@
 #include "kullanici.h"
 #include "oyun_deseni.h"
 #include "boya.h"
+#include "isaret.h"
 #include "vicehook.h"
 #include <filesystem>
 #include <fstream>
@@ -35,7 +36,7 @@
 namespace {
 using namespace yer;
 
-constexpr const char* kVersion = "0.3.7";
+constexpr const char* kVersion = "0.3.8";
 constexpr float kFrame = 1024.f / 976.f; // the picture has an empty border inside its texture
 constexpr float kWhole = 2.9f;           // metres to the camera that shows the whole body
 constexpr float kOpacity = 0.95f;        // of a new tattoo; most of the game's own have this
@@ -373,32 +374,47 @@ int add_user(const std::string& id) // from what was kept of the picture; it may
 }
 
 std::vector<std::string> g_unknown; // saved tattoos whose design is not installed: kept in the file as they are
-std::string save_file() { return g_dir + "dovmelerim.txt"; }
-bool save_tattoos()
+std::string save_file() { return g_dir + "dovmelerim.txt"; } // of all saves that have no list of their own yet
+std::string lists() { return g_dir + "kayitlar\\"; }
+std::string list_file(uint32_t id) { char n[16]; snprintf(n, sizeof n, "%08x.txt", id); return lists() + n; }
+
+std::string tattoo_text()
 {
-    const std::string tmp = save_file() + ".yeni";
-    FILE* f = fopen(tmp.c_str(), "wb");
-    if (!f) return false;
-    fputs("# Nosee Ink 3: karakter tasarim yer(3) disari(3) yukari(3) boy opaklik ayna sar en uzunluk gizli renkler(4)\n", f);
+    std::string text = "# Nosee Ink 3: karakter tasarim yer(3) disari(3) yukari(3) boy opaklik ayna sar en uzunluk gizli renkler(4)\n";
+    char b[400];
     for (int s = 0; s < 2; ++s)
-        for (const Tattoo& t : g_done[s])
-            fprintf(f, "%d %s %.5f %.5f %.5f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.3f %d %d %.2f %.2f %u %x %x %x %x\n", s, g_designs[size_t(t.design)].name.c_str(), t.at.p.x, t.at.p.y,
+        for (const Tattoo& t : g_done[s]) {
+            snprintf(b, sizeof b, "%d %s %.5f %.5f %.5f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.3f %d %d %.2f %.2f %u %x %x %x %x\n", s, g_designs[size_t(t.design)].name.c_str(), t.at.p.x, t.at.p.y,
                     t.at.p.z, t.at.n.x, t.at.n.y, t.at.n.z, t.at.up.x, t.at.up.y, t.at.up.z, t.size, t.opacity, t.flip, t.wrap, t.wide, t.tall, t.hide, t.tint[0], t.tint[1], t.tint[2], t.tint[3]);
-    for (const std::string& u : g_unknown) fputs(u.c_str(), f);
-    const bool ok = !ferror(f);
-    return !fclose(f) && ok && MoveFileExA(tmp.c_str(), save_file().c_str(), MOVEFILE_REPLACE_EXISTING);
+            text += b;
+        }
+    for (const std::string& u : g_unknown) text += u;
+    return text;
 }
-void load_tattoos()
+std::string whole_text() // the tattoos, and the game's own that were taken off: e = which, k = out of which outfits
 {
-    FILE* f = fopen(save_file().c_str(), "rb");
-    if (!f) return;
+    std::string text = tattoo_text();
+    char b[64];
+    for (int s = 0; s < 2; ++s) {
+        for (const giysi::Item& i : giysi::g_erased[s]) snprintf(b, sizeof b, "e %d %08x %08x\n", s, i.hash, i.state), text += b;
+        for (const giysi::Page& p : giysi::g_pages[s]) snprintf(b, sizeof b, "k %d %08x %08x %08x\n", s, p.name, p.item.hash, p.item.state), text += b;
+    }
+    return text;
+}
+bool read_list(const std::string& path) // adds to what is there
+{
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f) return false;
     char line[400], name[64];
     int made = 3; // the version of the file: what older ones wrote for "as it comes" becomes today's opacity
     while (fgets(line, sizeof line, f)) {
         Tattoo t;
         V3 p, n, u;
         int s = 0;
+        giysi::Page g;
         if (line[0] == '#') { sscanf(line, "# Nosee Ink %d:", &made); continue; }
+        if (line[0] == 'e') { if (sscanf(line, "e %d %x %x", &s, &g.item.hash, &g.item.state) == 3 && (s == 0 || s == 1)) giysi::g_erased[s].push_back(g.item); continue; }
+        if (line[0] == 'k') { if (sscanf(line, "k %d %x %x %x", &s, &g.name, &g.item.hash, &g.item.state) == 4 && (s == 0 || s == 1)) giysi::g_pages[s].push_back(g); continue; }
         if (sscanf(line, "%d %63s %f %f %f %f %f %f %f %f %f %f %f %d %d %f %f %u %x %x %x %x", &s, name, &p.x, &p.y, &p.z, &n.x, &n.y, &n.z, &u.x, &u.y, &u.z, &t.size, &t.opacity, &t.flip, &t.wrap, &t.wide, &t.tall, &t.hide, &t.tint[0], &t.tint[1], &t.tint[2], &t.tint[3]) < 13 ||
             (s != 0 && s != 1) || !(t.size >= 0.02f && t.size <= 0.7f)) continue;
         t.design = design_named(name);
@@ -412,7 +428,35 @@ void load_tattoos()
         if (place(g_body[s], p, n, u, t.at)) g_done[s].push_back(t);
     }
     fclose(f);
+    return true;
 }
+void load_tattoos() { read_list(save_file()); }
+
+// Every save has tattoos of its own: isaret.h keeps in it which of the lists is worn there. A save from before this was
+// so has none (0) and shows the one list all saves shared, until something is changed in it.
+uint32_t g_list = 0;              // the list that is shown
+uint32_t g_sent = 0;              // the one the save was just told, until that can be read back from it
+std::vector<uint32_t> g_told;     // what may still be read meanwhile
+double g_told_for = 0;
+int g_told_times = 0;
+bool g_lists = false;             // the save can be read, so every save gets its own
+
+bool keep_all()
+{
+    if (!g_lists) return giysi::write_erased() && giysi::write_pages();
+    const uint32_t id = isaret::keep(lists(), whole_text());
+    if (!id) return logf("dovme listesi yazilamadi"), false;
+    if (id == (g_sent ? g_sent : g_list)) return true;
+    if (g_told.empty()) g_told.push_back(g_list);
+    g_told.push_back(id);
+    g_sent = id;
+    g_told_for = 0;
+    g_told_times = 0;
+    const bool ok = isaret::write(id);
+    logf("kayda yazildi: liste %08x (%zu + %zu dovme)%s", id, g_done[0].size(), g_done[1].size(), ok ? "" : ", oyun simdi almadi");
+    return true;
+}
+bool save_tattoos() { return g_lists ? keep_all() : isaret::put(save_file(), tattoo_text()); }
 
 // --- skin -----------------------------------------------------------------------------------------------------
 
@@ -1040,6 +1084,48 @@ void leave()
          deri::g_pending.load(), deri::g_faults.load());
     note("");
 }
+void show_list(uint32_t id) // another save was loaded
+{
+    leave();
+    for (int s = 0; s < 2; ++s) g_done[s].clear(), giysi::g_erased[s].clear(), giysi::g_pages[s].clear(), ++g_change[s];
+    g_unknown.clear();
+    const bool own = id && read_list(list_file(id));
+    if (!own) load_tattoos(), giysi::recall_erased(), giysi::recall_pages();
+    logf("bu kaydin dovmeleri: liste %08x%s, Jason %zu, Lucia %zu, silinen %zu", id, own ? "" : id ? " YOK, ortak liste" : " (ortak)", g_done[0].size(), g_done[1].size(), giysi::g_erased[0].size() + giysi::g_erased[1].size());
+    g_list = id;
+    g_sent = 0;
+    g_told.clear();
+    g_look = -1;
+    g_dirty = g_tell = true;
+}
+void follow_save(double dt, bool now)
+{
+    static double wait = 0;
+    g_told_for += dt;
+    if ((wait -= dt) > 0 && !now) return;
+    wait = 0.2;
+    uint32_t v = 0;
+    if (!isaret::read(v)) return;
+    if (!g_lists) g_lists = true, logf("kayitlarin dovmeleri ayri");
+    if (!g_told.empty()) {
+        if (v == g_sent) { // the save has it
+            g_list = v;
+            if (g_told_for > 1) g_sent = 0, g_told.clear();
+            return;
+        } else if (std::find(g_told.begin(), g_told.end(), v) != g_told.end()) {
+            if (g_told_for < 1) return;
+            g_told_for = 0;
+            if (++g_told_times <= 20) { isaret::write(g_sent); return; }
+            logf("oyun listeyi kayda almadi: %08x", g_sent);
+            note("The game did not take the tattoos into its save");
+            g_list = v; // they stay on until a save is loaded
+            g_sent = 0;
+            g_told.clear();
+            return;
+        }
+    }
+    if (v != g_list) show_list(v);
+}
 void face_it() // the camera starts over at the tattoo
 {
     const View v = view_of(g_new.at);
@@ -1150,7 +1236,7 @@ void confirm()
     g_cam.free = false;
     g_dirty = true;
     const bool ok = save_tattoos();
-    note(!ok ? "Tattoo done, but it could not be saved" : was ? "Tattoo changed" : "Tattoo done");
+    note(!ok ? "Tattoo done, but it could not be saved" : was ? "Tattoo changed" : g_lists ? "Tattoo done, it is part of your next save" : "Tattoo done");
 }
 void hair()
 {
@@ -1426,6 +1512,8 @@ void VISE_CALL on_tick(void*, double dt)
     if (other && g_mounted) g_mounted = false, tries = 0, wait = 1;
     if (!e || !(p == last)) g_fresh = 60, g_keep = 3; // another body: perhaps a save was loaded
     last = p;
+    if (e) follow_save(dt, side != g_side || other);
+    else g_sent = 0, g_told.clear();
     if (side != g_side || !e || other) {
         if (side != g_side || g_mode != OFF || other) {
             leave();
@@ -1533,11 +1621,17 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         std::set<std::string> used; // their kept files stay, even with no picture in the folder
         for (const auto& done : g_done) for (const Tattoo& t : done) if (g_designs[size_t(t.design)].user) used.insert(g_designs[size_t(t.design)].name);
         for (const std::string& u : g_unknown) { char n[64] = ""; if (sscanf(u.c_str(), "%*d %63s", n) == 1) used.insert(n); }
+        std::error_code no;
+        for (const auto& f : std::filesystem::directory_iterator(lists(), no)) { // and those of the other saves
+            std::ifstream in(f.path());
+            for (std::string l; std::getline(in, l);) { char n[64] = ""; if (sscanf(l.c_str(), "%*d %63s", n) == 1 && !strncmp(n, "u_", 2)) used.insert(n); }
+        }
         if (!kullanici::start(g_dir, std::move(used))) logf("kullanici gorselleri okunamayacak");
     }
     giysi::recall();
     giysi::recall_erased();
     giysi::recall_pages();
+    giysi::g_keep_all = &keep_all;
     if (!deri::install()) return VISE_OK;
     if (!poz::install()) logf("T pozu olmayacak");
     if (host->subscribe_event(host->ctx, {"nosee_ink:cmd", 13}, &on_cmd, nullptr, &g_event) != VISE_OK ||

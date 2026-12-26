@@ -1,4 +1,4 @@
--- Nosee Ink 0.3.7, the studios: two shops of the city whose doors are closed in the game become tattoo studios with furniture,
+-- Nosee Ink 0.3.8, the studios: two shops of the city whose doors are closed in the game become tattoo studios with furniture,
 -- light, an artist, customers, signs and a mark on the map. Written in the subset shared by Luau and plain Lua, so it can
 -- be tested outside the game. The rooms, signs and floors are models made by the setup from the player's own game files.
 
@@ -2792,4 +2792,4 @@ if type(vise.on_unload) == "function" then
         clear_crew()
     end)
 end
-vise.log("[nosee_ink_studio] 0.3.7 hazir")
+vise.log("[nosee_ink_studio] 0.3.8 hazir")

@@ -202,7 +202,8 @@ struct Own { uint32_t hash; const char* where; };
 inline std::vector<Own> g_own; // the game's tattoos on the player, looked at when the session began
 inline bool holds(const Outfit& o, uint32_t h) { return std::any_of(o.begin(), o.end(), [h](const Item& i) { return i.hash == h; }); }
 
-inline bool store_erased()
+inline bool (*g_keep_all)() = nullptr; // writes these two lists together with the tattoos, for the save the player is in
+inline bool write_erased()
 {
     const std::string tmp = erased_file() + ".yeni";
     FILE* f = fopen(tmp.c_str(), "wb");
@@ -212,6 +213,7 @@ inline bool store_erased()
     const bool ok = !ferror(f);
     return !fclose(f) && ok && MoveFileExA(tmp.c_str(), erased_file().c_str(), MOVEFILE_REPLACE_EXISTING);
 }
+inline bool store_erased() { return g_keep_all ? g_keep_all() : write_erased(); }
 inline void recall_erased()
 {
     FILE* f = fopen(erased_file().c_str(), "rb");
@@ -250,7 +252,7 @@ inline std::vector<Saved> saved_outfits(int side)
 struct Page { uint32_t name; Item item; }; // which of them a tattoo was taken out of
 inline std::vector<Page> g_pages[2];
 inline std::string pages_file() { return g_dir + "oyun_dovmeleri_kayit.txt"; }
-inline bool store_pages()
+inline bool write_pages()
 {
     const std::string tmp = pages_file() + ".yeni";
     FILE* f = fopen(tmp.c_str(), "wb");
@@ -260,6 +262,7 @@ inline bool store_pages()
     const bool ok = !ferror(f);
     return !fclose(f) && ok && MoveFileExA(tmp.c_str(), pages_file().c_str(), MOVEFILE_REPLACE_EXISTING);
 }
+inline bool store_pages() { return g_keep_all ? g_keep_all() : write_pages(); }
 inline void recall_pages()
 {
     FILE* f = fopen(pages_file().c_str(), "rb");

@@ -1,11 +1,11 @@
--- Nosee Ink 0.3.7: tattoos anywhere on the body of Jason and Lucia.
+-- Nosee Ink 0.3.8: tattoos anywhere on the body of Jason and Lucia.
 -- This script is the page in the Nosee Mod Menu, the design panel, the keys, the camera and the hints on screen.
 -- Everything that touches the skin, the clothes and the pose is in plugins\nosee_ink.asi (see eklenti\nosee_ink.cpp).
 -- Needs: scripts\nosee_mod_menu.luau, scripts\lib\ui_kit_draw.luau, scripts\nosee_ink\*.png (previews, buttons)
 
 local Draw = require("ui_kit_draw")
 
-local PAGE, VERSION = "nosee_ink", "0.3.7"
+local PAGE, VERSION = "nosee_ink", "0.3.8"
 local OFF, PANEL, PLACE = 0, 1, 2
 local FOV = 40.0
 
