@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.7 (2026-12-26)
+
+### Fixed
+
+- **Tattoos gone and studio doors closed after loading a save in the game.** The game drops everything a mod has put up when it loads a save. The mod now notices and brings your tattoos, the studios, their doors and the picture on the phone back by itself. You no longer have to start the game again.
+- **Huge white blocks in place of a studio.** They appear when the mod loader does not load the studio files, for example because the folder is a link to another folder (symlink or junction). Now no blocks appear. The screen says why the studio is closed, and you can still get a tattoo in front of its door.
+- **Lag when the design file could not be loaded.** The mod tried again on every single frame. Now it tries four times and then tells you.
+
+### Changed
+
+- **The setup warns you** if your launcher folder would keep the studios from loading: linked folders, the drives G: and T:, or a very long path.
+
 ## 0.3.6 (2026-12-26)
 
 ### New

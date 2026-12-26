@@ -1,11 +1,11 @@
--- Nosee Ink 0.3.6: tattoos anywhere on the body of Jason and Lucia.
+-- Nosee Ink 0.3.7: tattoos anywhere on the body of Jason and Lucia.
 -- This script is the page in the Nosee Mod Menu, the design panel, the keys, the camera and the hints on screen.
 -- Everything that touches the skin, the clothes and the pose is in plugins\nosee_ink.asi (see eklenti\nosee_ink.cpp).
 -- Needs: scripts\nosee_mod_menu.luau, scripts\lib\ui_kit_draw.luau, scripts\nosee_ink\*.png (previews, buttons)
 
 local Draw = require("ui_kit_draw")
 
-local PAGE, VERSION = "nosee_ink", "0.3.6"
+local PAGE, VERSION = "nosee_ink", "0.3.7"
 local OFF, PANEL, PLACE = 0, 1, 2
 local FOV = 40.0
 
@@ -1467,6 +1467,8 @@ end
 local desk = {
     -- the shop's middle on the floor at the door, its heading, then the whole room: right from, to, into the shop from, to
     shops = { { -1220.1049, 683.7845, 3.3016, 220.177, -2.75, 2.75, 0, 7.4 }, { 1981.1, -150.59, 1.83, 180, -5.3, 5.3, 0, 8.9 } },
+    closed = nil, -- why the studios could not be opened: then the place is in front of the door
+    CLOSED = { "Its files are missing: run the Nosee Ink setup again", "VISE skips linked folders (symlinks): install to the real folder", "VISE did not load its files: run the setup again", "The path of the launcher folder is too long" },
     at = nil, look = 0, beat = 0, want = 0, again = 0, why = "", up = {}, dumb = 0,
     LOST = "Nosee Ink cannot start: its plugin is not running. Close the game and run the setup again",
 }
@@ -1482,7 +1484,11 @@ function desk.place() -- the number of the studio the player is in
     for i, p in ipairs(desk.shops) do
         local c, n, dx, dy = math.cos(math.rad(p[4])), math.sin(math.rad(p[4])), x - p[1], y - p[2]
         local side, deep = dx * c + dy * n, dy * c - dx * n
-        if side > p[5] and side < p[6] and deep > p[7] and deep < p[8] and z - p[3] > -1 and z - p[3] < 2.6 then
+        local from, to = p[7], p[8]
+        if desk.closed then
+            from, to = -4, 0.5
+        end
+        if side > p[5] and side < p[6] and deep > from and deep < to and z - p[3] > -1 and z - p[3] < 2.6 then
             return i
         end
     end
@@ -1549,6 +1555,9 @@ function desk.step(dt)
         local at = s.mode == OFF and not menu_open and desk.place() or nil
         desk.look = at ~= nil and 0.1 or 0.3
         if at ~= desk.at then
+            if at ~= nil and desk.closed then
+                say("The studio is closed. " .. (desk.CLOSED[desk.closed] or desk.CLOSED[3]))
+            end
             desk.at, desk.up, desk.beat, desk.e, desk.r, desk.e_was, desk.r_was = at, {}, 0, nil, nil, nil, nil
         end
     end
@@ -1587,6 +1596,10 @@ function desk.draw() -- small, at the bottom in the middle
     end
     put(text, x + 20 + icon + gap, y + 27 - CAP / 2, {})
 end
+vise.events.on("nosee_ink:stream", function(p) -- see stream_trouble in nosee_ink.cpp
+    local why = type(p) == "table" and tonumber(p.why) or 0
+    desk.closed = why ~= 0 and why or nil
+end)
 vise.events.on("nosee_ink:desk", function(k) -- see desk in tuslar.h
     if type(k) == "table" and s.mode == OFF then
         desk.e, desk.r = tonumber(k.e), tonumber(k.r)

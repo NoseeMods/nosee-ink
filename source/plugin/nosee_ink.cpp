@@ -23,6 +23,8 @@
 #include "oyun_deseni.h"
 #include "boya.h"
 #include "vicehook.h"
+#include <filesystem>
+#include <fstream>
 #include <tuple>
 #include <deque>
 #include <condition_variable>
@@ -33,7 +35,7 @@
 namespace {
 using namespace yer;
 
-constexpr const char* kVersion = "0.3.6";
+constexpr const char* kVersion = "0.3.7";
 constexpr float kFrame = 1024.f / 976.f; // the picture has an empty border inside its texture
 constexpr float kWhole = 2.9f;           // metres to the camera that shows the whole body
 constexpr float kOpacity = 0.95f;        // of a new tattoo; most of the game's own have this
@@ -59,7 +61,7 @@ float g_lost = 0;      // how much of the one being placed found no skin
 uint32_t g_change[2]{};  // counts the changes to g_done
 Mode g_mode = OFF;
 int g_side = -1;
-bool g_dead = false, g_mounted = false, g_models = false, g_dirty = false, g_tell = true, g_dress = false, g_faced = false;
+bool g_dead = false, g_mounted = false, g_models = false, g_dirty = false, g_tell = true, g_hello = false, g_dress = false, g_faced = false;
 double g_retry = 0, g_since_input = 9, g_hold = 0, g_log_in = 0, g_wait = 0;
 float g_angle = 0;
 enum Work { NONE, ERASE, RETURN };
@@ -1246,7 +1248,7 @@ void VISE_CALL on_cmd(void*, vise_str_view_t, vise_str_view_t data)
         if (const double w = number(j, "panel", -1); w >= 0 && w < 1500) g_panel = float(w);
         auto steps = [&](const char* k, float& to) { to = std::clamp(to + float(std::clamp(number(j, k), -5.0, 5.0)), -20.f, 20.f); };
         steps("sx", g_step.x); steps("sy", g_step.y); steps("srot", g_step.rot); steps("sgrow", g_step.grow); steps("szoom", g_step.zoom); steps("sfade", g_step.fade); steps("swide", g_step.wide); steps("stall", g_step.tall);
-    } else if (act("hello")) g_tell = true, send_designs(), send_user();
+    } else if (act("hello")) g_tell = g_hello = true, send_designs(), send_user();
     else if (act("enter")) enter();
     else if (act("desk")) tuslar::g_desk.left = 0.6; // the script says so again as long as the player is there
     else if (act("exit")) leave();
@@ -1343,6 +1345,41 @@ bool mount(const char* path)
     __try { return game<uint8_t (*)(const char*)>(S_LOAD)(path) != 0; }
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
+// The studios are models of our own in the place of models the game does not use. When VISE did not take them, the game's
+// own ones would stand there as white blocks, one of them sixty metres long: the script must know. VISE names every file it
+// puts in place and says how many it found. A linked folder it leaves out without a word, then it found fewer than there are.
+// A log that says neither proves nothing: nothing is switched off then.
+// 0: all is well, 1: the files are not there, 2: a linked folder, 3: turned down or left out, 4: the path is too long.
+int stream_trouble(const std::string& root)
+{
+    if (GetFileAttributesA((root + "vise_core.dll").c_str()) == INVALID_FILE_ATTRIBUTES) return 0; // ViceHook has another loader
+    static const char* const kRooms[2] = {"prop_am_veh_dump_batch_slod", "prop_am_veh_flatdeck_batch_slod"};
+    const std::string own = root + "mods\\stream\\nosee_ink";
+    for (const char* n : kRooms) if (GetFileAttributesA((own + "\\" + n + ".zdr").c_str()) == INVALID_FILE_ATTRIBUTES) return 1;
+    std::ifstream f(root + "vise.log", std::ios::binary);
+    bool turned_down = false, too_long = false;
+    long long found = -1;
+    size_t read = 0;
+    for (std::string l; read < (16u << 20) && std::getline(f, l); read += l.size()) {
+        if (l.find("[vise-vfs]") == std::string::npos) continue;
+        if (const size_t s = l.find("initial stream scan: "); s != std::string::npos) found = atoll(l.c_str() + s + 21);
+        if (l.find("stream file(s) exceeding") != std::string::npos) too_long = true;
+        if (l.find("[stream:") == std::string::npos || (l.find(kRooms[0]) == std::string::npos && l.find(kRooms[1]) == std::string::npos)) continue;
+        if (l.find("[stream:sync_error") == std::string::npos) return 0;
+        turned_down = true;
+    }
+    if (turned_down) return 3;
+    long long there = 0;
+    std::error_code ec;
+    for (std::filesystem::recursive_directory_iterator i(root + "mods\\stream", std::filesystem::directory_options::skip_permission_denied, ec), end; !ec && i != end; i.increment(ec)) there += i->is_regular_file(ec);
+    if (const DWORD a = GetFileAttributesA(own.c_str()); a & FILE_ATTRIBUTE_REPARSE_POINT) // the walk does not go into a link
+        for (std::filesystem::directory_iterator i(own, ec), end; !ec && i != end; i.increment(ec)) ++there;
+    if (found < 0 || found >= there) return 0;
+    if (too_long) return 4;
+    for (std::string d = own; d.size() > 3; d.resize(d.find_last_of('\\')))
+        if (const DWORD a = GetFileAttributesA(d.c_str()); a != INVALID_FILE_ATTRIBUTES && a & FILE_ATTRIBUTE_REPARSE_POINT) return 2;
+    return 3;
+}
 uintptr_t entity_of(const Ped& p)
 {
     alignas(16) uint64_t h[2] = {p.lo, p.hi};
@@ -1357,10 +1394,20 @@ void VISE_CALL on_tick(void*, double dt)
     const Ped p = player();
     const int side = p ? player_side() : -1;
     if (!g_models) g_models = deri::read_models();
-    if (g_models && !g_mounted) {
+    // A few times with a pause and then never again: asked in every frame, a file that is not there makes the whole game slow.
+    static int tries = 0;
+    static double wait = 0;
+    if (g_models && !g_mounted && !g_dead && (wait -= dt) <= 0) {
         g_mounted = mount((g_dir + "nosee_ink.ttpf").c_str());
+        wait = 2;
         logf("tasarim dokulari: %s", g_mounted ? "yuklendi" : "YUKLENEMEDI");
-        if (!g_mounted) g_dead = true, note(no_design_file());
+        if (!g_mounted && ++tries >= 4) g_dead = true, note(no_design_file());
+    }
+    if (g_hello && p) {
+        g_hello = false;
+        const int why = stream_trouble(g_dir.substr(0, g_dir.size() - strlen("nosee_ink\\")));
+        if (why) logf("the studio files are not loaded (%d): %s", why, why == 1 ? "mods\\stream\\nosee_ink is not complete, run the setup again" : why == 2 ? "VISE skips linked folders (symlinks)" : why == 4 ? "the path of the launcher folder is too long" : "VISE left them out or turned them down, see the lines of vise-vfs");
+        emit("nosee_ink:stream", "{\"why\":" + std::to_string(why) + "}");
     }
     if (!tuslar::g_block) tuslar::desk(dt);
     if (tuslar::g_desk.left > 0 && g_mode == OFF) {
@@ -1371,11 +1418,16 @@ void VISE_CALL on_tick(void*, double dt)
     if (g_dead) { if (g_tell) send_state(); return; } // still says why when somebody asks
     uintptr_t e = 0;
     if (p && side >= 0) e = entity_of(p);
-    static Ped last;
+    static Ped last, body;
+    // Loading a save makes a new body, and the game drops our pictures with everything else it had loaded: hand them over
+    // again and paint anew. Without this the tattoos are gone until the game is started again.
+    const bool other = e && body && !(p == body);
+    if (e) body = p;
+    if (other && g_mounted) g_mounted = false, tries = 0, wait = 1;
     if (!e || !(p == last)) g_fresh = 60, g_keep = 3; // another body: perhaps a save was loaded
     last = p;
-    if (side != g_side || !e) {
-        if (side != g_side || g_mode != OFF) {
+    if (side != g_side || !e || other) {
+        if (side != g_side || g_mode != OFF || other) {
             leave();
             giysi::stop();
             g_work = NONE;

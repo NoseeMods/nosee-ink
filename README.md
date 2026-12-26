@@ -5,7 +5,7 @@
 <p align="center"><b>Two tattoo studios for GTA VI. 2,393 tattoos, anywhere on Jason and Lucia.</b></p>
 
 <p align="center">
-<img alt="Version 0.3.6" src="https://img.shields.io/badge/version-0.3.6-e286d2?style=for-the-badge">
+<img alt="Version 0.3.7" src="https://img.shields.io/badge/version-0.3.7-e286d2?style=for-the-badge">
 <img alt="GTA VI 1.0.2.1" src="https://img.shields.io/badge/GTA_VI-1.0.2.1-9058c0?style=for-the-badge">
 <img alt="VISE" src="https://img.shields.io/badge/VISE-0.9.8%2B-6a3d9a?style=for-the-badge">
 <img alt="ViceHook" src="https://img.shields.io/badge/ViceHook-0.28.1%2B-6a3d9a?style=for-the-badge">
@@ -82,7 +82,7 @@ Put PNG, JPG or WEBP pictures in the folder `nosee_ink/User`. With VISE it is ne
 
 ### Rather no .exe?
 
-`Nosee-Ink-0.3.6-Python.zip` in [Releases](../../releases/latest) has the same setup as open Python files. You can read every line before you run it. It has both versions, VISE and ViceHook.
+`Nosee-Ink-0.3.7-Python.zip` in [Releases](../../releases/latest) has the same setup as open Python files. You can read every line before you run it. It has both versions, VISE and ViceHook.
 
 1. Install [Python 3.12](https://www.python.org/downloads/) (64-bit).
 2. Close the game and unpack the whole zip.
@@ -117,6 +117,7 @@ The setup copies your saves first and builds the studios from your own game file
 ## Something does not work?
 
 - **No phone app, no studios on the map:** update VISE or ViceHook first. Then check that you installed into the folder your launcher starts the game from.
+- **"The studio is closed" stands on the screen, or white blocks stand in place of the studio:** the mod loader did not load the studio files. Run the setup again and read its last lines. Put your launcher into a normal folder, for example `C:/Games`, not into a linked one (symlink) and not on a drive with the letter G: or T:. Until then you can get a tattoo in front of the door.
 - **You are in the studio and nothing happens:** walk in and press E (controller: right on the D-pad). If the mod cannot start, the reason stands on the screen. Send it to me with your log.
 - **Still a problem?** Tell me here: https://github.com/NoseeMods/nosee-ink/issues . Write what happens and which launcher you use, and drop your log file into the box: `vise.log` beside `vise_core.dll`, or `ViceHook.log` in the mods folder. It can hold your Windows user name, so have a look at it first.
 

@@ -29,7 +29,7 @@ from PIL import Image  # noqa: E402
 
 import rpf9  # noqa: E402
 
-VERSION = '0.3.6'
+VERSION = '0.3.7'
 BUSY = ('vodka.exe', 'game_scarlett_master.exe', 'larp.exe', 'larp-znver5.exe', 'darner.exe', 'victory.exe', 'victory-amd.exe', 'revictory.exe', 'vesper.exe', 'dilih.exe')
 LIST = 'installed.json'
 WHERE = 'oyun.txt'       # tells the plugin where the game is; it reads the game's own tattoos from there
@@ -348,6 +348,30 @@ def earlier(target, host):
         return []
 
 
+def trouble(target, names):
+    """What would keep the launcher from loading the studios, although every file is in its place."""
+    out = []
+    drive = os.path.splitdrive(target)[0].upper()
+    if drive in ('G:', 'T:'):
+        out.append(f'The launcher is on drive {drive}. The game uses the letters G: and T: itself, so it cannot see your real drive {drive}\n'
+                   '  Move the launcher to another drive, or give this drive another letter, then run this setup again.')
+    folder, linked = os.path.abspath(os.path.join(target, 'mods', 'stream', 'nosee_ink')), []
+    while os.path.dirname(folder) != folder:
+        try:
+            if os.path.islink(folder) or getattr(os.lstat(folder), 'st_reparse_tag', 0) == 0xA0000003:      # a symlink, a junction
+                linked.append(folder)
+        except OSError:
+            pass
+        folder = os.path.dirname(folder)
+    if linked:
+        out.append(f'{linked[0]} is a link to another folder (symlink or junction). Mods in linked folders can be skipped, then white blocks stand in place of the studios.\n'
+                   '  If you see them: put the launcher into a real folder, for example C:\\Games, and run this setup again there.')
+    if max((len(os.path.join(os.path.abspath(target), *n.split('/'))) for n in names if '/stream/' in n), default=0) > 240:
+        out.append('The path of the launcher folder is very long, the game cannot open files with such long paths.\n'
+                   '  Move the launcher to a shorter path, for example C:\\Games, and run this setup again there.')
+    return out
+
+
 def install(host, game, target):
     where = layout(host)
     data = os.path.join(target, where['data'])
@@ -396,6 +420,8 @@ def install(host, game, target):
         say('Note: Nosee Kesif is still installed. Remove it, or the studios are there twice.')
     say(f'\nNosee Ink {VERSION} is installed in {target}')
     say('In the game: open the phone and choose Nosee Ink, or walk into one of the two studios on the map.')
+    for t in trouble(target, new):
+        say('\nIMPORTANT: ' + t)
 
 
 def uninstall(host, target):

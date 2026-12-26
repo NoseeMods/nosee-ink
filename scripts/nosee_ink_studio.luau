@@ -1,4 +1,4 @@
--- Nosee Ink 0.3.6, the studios: two shops of the city whose doors are closed in the game become tattoo studios with furniture,
+-- Nosee Ink 0.3.7, the studios: two shops of the city whose doors are closed in the game become tattoo studios with furniture,
 -- light, an artist, customers, signs and a mark on the map. Written in the subset shared by Luau and plain Lua, so it can
 -- be tested outside the game. The rooms, signs and floors are models made by the setup from the player's own game files.
 
@@ -551,8 +551,16 @@ local function find_piece(s)
     end
 end
 local function drop_piece(h)
+    local ok, there = call("ENTITY::DOES_ENTITY_EXIST", "h->b", h)
+    if ok and there == false then
+        return
+    end
     call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", h, true, true)
     call("OBJECT::DELETE_OBJECT", "buf->", buffer.fromstring(h))
+end
+local function exists(h) -- loading a save takes all objects away without a word
+    local ok, there = call("ENTITY::DOES_ENTITY_EXIST", "h->b", h)
+    return not ok or there ~= false
 end
 local function clear_decor()
     local n = 0
@@ -758,11 +766,11 @@ local signs = { up = nil, items = {}, look = 1.5, clock = 0, told = false, bare 
 local SIGN_GLOW = { { -2.4, -3.0, 4.9 }, { -2.4, 0.9, 4.9 }, { 1.8, 7.1, 3.3 } }
 -- The map keeps a rough far copy of a shop as a second model; it shows as soon as the near one is hidden. Its name is not
 -- known, only its hash from the map files sb_40_lod_41_409_609 and sn_44_lod_12_228_333.
--- shop -> its signs, light on them and its power, the models of the map that have to go: name, place, the sign that must be there first, hash of the far copy
+-- shop -> its signs, light on them and its power, the models of the map that have to go: name, place, the sign that must be there first, hash of the far copy; which sign is the room
 local HUNG = {
-    { SIGNS, SIGN_GLOW, 600, { BANNER, { "prefab_am_fakeint_tattoo_5m", -1220.1049, 683.7845, 3.3016, 13, "0x427E651758F6A813" } } },
+    { SIGNS, SIGN_GLOW, 600, { BANNER, { "prefab_am_fakeint_tattoo_5m", -1220.1049, 683.7845, 3.3016, 13, "0x427E651758F6A813" } }, 13 },
     { SIGNS_BIG, { { -1.7, -1.1, 3.8 }, { -1.7, 1.2, 3.8 }, { -6.2, -0.32, 2.4 } }, 300,
-        { { "prefab_am_fakeint_retail_generic_10m", 1981.1, -150.59, 1.83, 1, "0x74CB398D770255BF" } } },
+        { { "prefab_am_fakeint_retail_generic_10m", 1981.1, -150.59, 1.83, 1, "0x74CB398D770255BF" } }, 1 },
 }
 local function sign_glow()
     if not signs.up or not signs.told or lamp_error or talk.mode ~= 0 then
@@ -995,6 +1003,12 @@ local function hang(dt)
     if me == nil then
         return
     end
+    -- The room itself is gone: a save was loaded. The game has its own shop, its doors and its furniture back, and ours is
+    -- no more, so all of it is made anew.
+    local room = signs.up and signs.items[HUNG[signs.up][5]] or nil
+    if room ~= nil and room.h ~= nil and not exists(room.h) then
+        return signs.anew()
+    end
     local function away(i)
         return math.sqrt((me.x - ANCHOR[i][1]) ^ 2 + (me.y - ANCHOR[i][2]) ^ 2)
     end
@@ -1059,6 +1073,14 @@ local function strip()
         end
     end
     skin.items = {}
+end
+function signs.anew()
+    vise.log("[nosee_ink_studio] kayit yuklendi, studyo yeniden kuruluyor")
+    clear_signs()
+    strip()
+    clear_decor()
+    skin.shop, skin.told, skin.look = nil, false, 1.5
+    hidden, opened = {}, false
 end
 local function dress(dt)
     skin.look, skin.clock = skin.look - dt, skin.clock + dt
@@ -2319,7 +2341,7 @@ local function begin(shop) -- shop: started at the counter of that one, nosee_in
 end
 vise.events.on("nosee_ink:begin", function(p) -- the key at the counter
     local shop = type(p) == "table" and tonumber(p.shop) or nil
-    if shop ~= nil and ANCHOR[shop] ~= nil and talk.mode == 0 then
+    if shop ~= nil and ANCHOR[shop] ~= nil and talk.mode == 0 and not talk.off then
         close_row()
         talk.start = nil
         begin(shop)
@@ -2711,8 +2733,29 @@ local function part(name, f, ...)
         vise.log("[nosee_ink_studio] hata " .. name .. ": " .. tostring(why))
     end
 end
+-- Without our own models the game's would stand there, as white blocks bigger than the house. Then nothing is touched, and
+-- the tattoos are made at the door, see desk in nosee_ink.luau.
+local off = false
+vise.events.on("nosee_ink:stream", function(p)
+    local why = type(p) == "table" and tonumber(p.why) or 0
+    if why ~= 0 and not off then
+        off, talk.off = true, true
+        vise.log("[nosee_ink_studio] stream files missing (" .. why .. "), the studios stay closed")
+        unhide()
+        clear_decor()
+        clear_signs()
+        strip()
+        clear_crew()
+        lit, furnished = nil, false
+    end
+end)
 vise.on_tick(function(dt)
     dt = type(dt) == "number" and dt or 0.016
+    if off then
+        part("on_map", on_map, dt)
+        part("list_them", list_them, dt)
+        return
+    end
     if not opened and where() ~= nil then
         opened = true
         for _, p in ipairs(SHUT) do
@@ -2749,4 +2792,4 @@ if type(vise.on_unload) == "function" then
         clear_crew()
     end)
 end
-vise.log("[nosee_ink_studio] 0.3.6 hazir")
+vise.log("[nosee_ink_studio] 0.3.7 hazir")
