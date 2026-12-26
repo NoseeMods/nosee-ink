@@ -1,4 +1,4 @@
-# Nosee Ink 0.3.8, open Python setup
+# Nosee Ink 0.3.9, open Python setup
 
 The same mod and the same setup as in the other zips, but without an `.exe`: you can read every line before you run it. GTA VI 1.0.2.1, single player only.
 

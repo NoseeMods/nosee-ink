@@ -29,7 +29,7 @@ from PIL import Image  # noqa: E402
 
 import rpf9  # noqa: E402
 
-VERSION = '0.3.8'
+VERSION = '0.3.9'
 BUSY = ('vodka.exe', 'game_scarlett_master.exe', 'larp.exe', 'larp-znver5.exe', 'darner.exe', 'victory.exe', 'victory-amd.exe', 'revictory.exe', 'vesper.exe', 'dilih.exe')
 LIST = 'installed.json'
 WHERE = 'oyun.txt'       # tells the plugin where the game is; it reads the game's own tattoos from there
@@ -325,6 +325,8 @@ def remove(target, names):
     """Takes the files off, then the folders that are empty because of it."""
     folders = set()
     for n in names:
+        if '/lib/' in n and 'nosee_ink' not in n:      # shared with other mods: up to 0.3.8 the ViceHook version put the drawing kit of VISE there
+            continue
         path = os.path.abspath(os.path.join(target, *n.split('/')))
         if not path.startswith(os.path.abspath(target) + os.sep):
             continue
@@ -409,6 +411,7 @@ def install(host, game, target):
             full = os.path.join(target, folder)
             own = folder.replace('\\', '/') + '/'
             stale += [own + n for n in os.listdir(full) if n.endswith(ends) and own + n not in keep and not n.startswith('kullanici')]
+        stale += [n for n in (where['scripts'].replace('\\', '/') + '/nosee_ink/nosee_ink.dat', where['data'].replace('\\', '/') + '/hazir.txt') if os.path.isfile(os.path.join(target, *n.split('/')))]      # installed by copying the folders before
         remove(target, stale)
         with open(os.path.join(data, WHERE), 'w', encoding='utf-8', newline='\n') as f:
             f.write(os.path.abspath(game) + '\n')

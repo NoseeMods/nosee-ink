@@ -42,11 +42,14 @@ inline uint32_t g_next_id = 0x4E494E4B;
 
 inline std::atomic<uintptr_t> g_entity{0};               // the player's ped
 inline std::atomic<uintptr_t> g_owner_now{0};            // and the object that keeps its skin
+inline std::atomic<int> g_who{0};                       // which of the two the player is: 0 Jason, 1 Lucia
 inline std::atomic<Slot*> g_want[yer::kCats];            // what its skin should show; null: not ours to touch
+inline std::atomic<Slot*> g_other[yer::kCats];           // the same for the one of the two who is not played
 inline std::atomic<Slot*> g_shown[2][yer::kCats];        // what was handed over last
 inline std::atomic<uint32_t> g_bakes{0}, g_pending{0}, g_lists{0}, g_faults{0};
 inline std::atomic<uint32_t> g_bake_us{0};
 inline uint32_t g_full = 0; // times no slot was free
+inline std::atomic<uint32_t> g_copies{0}; // lists of second bodies that got the tattoos
 inline std::atomic<uint32_t> g_given{0}, g_make_us{0}; // pictures handed to the bake; how long the last texture took
 inline uint32_t g_made = 0, g_freed = 0;
 
@@ -188,7 +191,7 @@ inline bool ours(const void* p) { return p >= static_cast<void*>(g_ring) && p < 
 inline bool ours_of(const Slot* s, int side) { return s >= &g_ring[side][0][0] && s < &g_ring[side][0][0] + yer::kCats * kRing; }
 inline bool in_use(const Slot* s)
 {
-    for (int c = 0; c < yer::kCats; ++c) if (s == g_want[c].load() || s == g_shown[0][c].load() || s == g_shown[1][c].load()) return true;
+    for (int c = 0; c < yer::kCats; ++c) if (s == g_want[c].load() || s == g_other[c].load() || s == g_shown[0][c].load() || s == g_shown[1][c].load()) return true;
     return !released(*s);
 }
 inline void tidy() // gives textures back that nothing needs any more
@@ -208,11 +211,11 @@ inline void tidy() // gives textures back that nothing needs any more
 // Makes the ink the skin's new look; a part whose picture is the one it has keeps it. False: the bake is still behind,
 // ask again next frame. 'touch' keeps the parts without ink in the list as well, so that a tattoo moving onto them needs
 // nothing new.
-inline bool show(int side, const Paint (&paint)[yer::kCats], uint64_t any_texture, bool touch)
+inline bool show(int side, const Paint (&paint)[yer::kCats], uint64_t any_texture, bool touch, std::atomic<Slot*> (&into)[yer::kCats] = g_want)
 {
     Slot* next[yer::kCats]{};
     for (int c = 0; c < yer::kCats; ++c) {
-        Slot* now = g_want[c].load();
+        Slot* now = into[c].load();
         if (now && ours_of(now, side) && now->id == paint[c].id) { next[c] = now; continue; }
         const bool ink = !paint[c].px.empty(), dye = !paint[c].dye.empty();
         if (!(touch || ink || dye || g_shown[side][c].load()) || !g_model[c].ok) continue;
@@ -237,7 +240,7 @@ inline bool show(int side, const Paint (&paint)[yer::kCats], uint64_t any_textur
         next[c]->dye.store(second, std::memory_order_release);
         next[c]->texture.store(texture, std::memory_order_release);
     }
-    for (int c = 0; c < yer::kCats; ++c) g_want[c].store(next[c], std::memory_order_release);
+    for (int c = 0; c < yer::kCats; ++c) into[c].store(next[c], std::memory_order_release);
     return true;
 }
 inline bool settled(int side)
@@ -250,6 +253,7 @@ inline void forget() // the player is someone else now
     g_entity.store(0);
     g_owner_now.store(0);
     for (auto& w : g_want) w.store(nullptr);
+    for (auto& w : g_other) w.store(nullptr);
 }
 
 // --- hooks ----------------------------------------------------------------------------------------------------
@@ -270,6 +274,22 @@ inline FnLevel o_level = nullptr;
 inline FnPicture o_picture = nullptr;
 inline thread_local uintptr_t t_ped = 0;
 inline thread_local bool t_listed = false;
+
+// In a wardrobe, a shop, at the hairdresser's and in the pause menu the game shows a second body made after the player,
+// and the pause menu shows the other one of the two as well. The name of the model tells who a body is.
+constexpr uint32_t kModels[2] = {0x072b3ff4, 0xd058819f}; // player_jason, player_lucia
+enum Who { NOBODY, PLAYER, COPY, OTHER };
+inline Who who_is(uintptr_t ped)
+{
+    const uintptr_t player = g_entity.load(std::memory_order_acquire);
+    if (!ped || !player) return NOBODY;
+    if (ped == player) return PLAYER;
+    uintptr_t kind = 0;
+    uint32_t model = 0;
+    if (!rd(ped + 0x20, kind) || !kind || !rd(kind + 0x174, model)) return NOBODY;
+    const int who = g_who.load(std::memory_order_acquire);
+    return model == kModels[who] ? COPY : model == kModels[1 - who] ? OTHER : NOBODY;
+}
 
 inline void mark_shown(int c, Slot* s) { g_shown[(s - &g_ring[0][0][0]) >= yer::kCats * kRing ? 1 : 0][c].store(s, std::memory_order_release); }
 
@@ -333,7 +353,7 @@ struct Full {
 
 constexpr uint32_t kMaxList = 256;
 // Copies the list with our presets beside those of the same part and slot. Returns the new length, 0 on trouble.
-inline uint32_t merge(const List* in, Entry* out)
+inline uint32_t merge(const List* in, Entry* out, Who who = PLAYER)
 {
     uint32_t n = 0;
     __try {
@@ -341,7 +361,7 @@ inline uint32_t merge(const List* in, Entry* out)
         const Entry* e = static_cast<const Entry*>(in->at);
         for (uint32_t i = 0; i < in->n; ++i) if (!ours(e[i].preset)) out[n++] = e[i];
         for (int c = 0; c < yer::kCats; ++c) {
-            Slot* s = g_want[c].load(std::memory_order_acquire);
+            Slot* s = (who == OTHER ? g_other : g_want)[c].load(std::memory_order_acquire);
             if (!s) continue;
             const uint32_t slot = get<uint32_t>(s->preset, 0x68);
             uint32_t at = n;
@@ -351,7 +371,7 @@ inline uint32_t merge(const List* in, Entry* out)
             memmove(out + at + 1, out + at, (n - at) * sizeof(Entry));
             out[at] = {s->preset, 1.f, 0, nullptr};
             ++n;
-            mark_shown(c, s);
+            if (who == PLAYER) mark_shown(c, s);
         }
         return n;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -362,12 +382,14 @@ inline uint32_t merge(const List* in, Entry* out)
 
 inline void h_list(uintptr_t owner, List* list, uint8_t level)
 {
-    if (t_ped && t_ped == g_entity.load(std::memory_order_acquire) && list) {
+    const Who who = who_is(t_ped);
+    if (who != NOBODY && list) {
         Gate gate(5);
-        Gate::last = now_ms();
+        if (who == PLAYER) Gate::last = now_ms();
         t_listed = true;
         Entry out[kMaxList];
-        if (const uint32_t n = merge(list, out)) {
+        if (const uint32_t n = merge(list, out, who)) {
+            if (who != PLAYER) g_copies.fetch_add(1, std::memory_order_relaxed);
             List l{out, n};
             g_lists.fetch_add(1, std::memory_order_relaxed);
             const Full full(true);
@@ -384,10 +406,11 @@ inline void first_list(uintptr_t ped) // a skin that never had a decoration has 
         const uintptr_t look = *reinterpret_cast<uintptr_t*>(ped + 0x28);
         if (!look || game<uintptr_t (*)(uintptr_t)>(S_OWNER)(look)) return; // with a place, drive() adds ours
         const uintptr_t o = game<uintptr_t (*)(uintptr_t, uintptr_t, uintptr_t)>(S_NEWOWNER)(look, *reinterpret_cast<uintptr_t*>(ped + 0x20), ped);
-        if (!o) return;
+        const Who who = who_is(ped);
+        if (!o || who == NOBODY) return;
         Entry out[kMaxList];
         const List none{nullptr, 0};
-        List l{out, merge(&none, out)};
+        List l{out, merge(&none, out, who)};
         if (l.n) order(o, l), g_lists.fetch_add(1, std::memory_order_relaxed);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         g_faults.fetch_add(1);
@@ -405,8 +428,8 @@ inline uintptr_t h_build(uintptr_t ped, uintptr_t ctx, uintptr_t force)
     if (mine) Gate::last = now_ms();
     const uintptr_t r = o_build(ped, ctx, force);
     if (mine) Gate::last = now_ms();
-    if (!t_listed && ped && ped == g_entity.load(std::memory_order_acquire) && g_faults.load() < 5)
-        for (auto& w : g_want) if (w.load()) { first_list(ped); break; }
+    if (!t_listed && who_is(ped) != NOBODY && g_faults.load() < 5)
+        for (int c = 0; c < yer::kCats; ++c) if (g_want[c].load() || g_other[c].load()) { first_list(ped); break; }
     t_ped = before;
     t_listed = listed;
     return r;

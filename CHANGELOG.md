@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.9 (2026-12-26)
+
+### New
+
+- **Install without an .exe.** There is a zip with folders only: copy them into your launcher's mod folder, or let 6Mods Installer do it. The mod makes its studios from your own game files at the first start. The setup program is still there for those who like it.
+
+### Fixed
+
+- **Your tattoos stay on in the wardrobe, in clothing stores and at the hairdresser.** The game shows a second body there, made after Jason or Lucia, and that one had no tattoos. Now it wears them too. In the pause menu you see Jason and Lucia, each with their own tattoos.
+- **ViceHook: the lights in the studios no longer flicker.** The lamps went out for a moment many times a second. The VISE version was not affected.
+- **Removing the ViceHook version leaves the files of other mods alone.** It shared three files in `scripts/lib` (`ui_kit_draw.luau`, `ui_kit_font.luau`, `ui_kit_atlas.png`) with VISE and other mods, and the setup took them away with the mod. Nosee Ink now has its own copies under its own names. The setup no longer replaces or removes files in `scripts/lib` that other mods use, also when it removes an older version. If you miss these files, install VISE again: they come with it.
+- **VISE 1.0:** VISE brings a `ViceHook.dll` for ViceHook mods. The VISE version of Nosee Ink no longer starts its ViceHook part because of it.
+
 ## 0.3.8 (2026-12-26)
 
 ### New

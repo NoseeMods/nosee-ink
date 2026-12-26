@@ -402,19 +402,15 @@ inline void unblue(std::array<float, 3>& c)
     for (float& x : c) x += (grey - x) * k;
 }
 
-// The ink, 'size' pixels each way with 'edge' empty ones around, the box stretched over the whole of it: black, and
-// coloured (times the amount) if it has any.
-inline bool make(uint64_t name, const Recipe& r, int size, int edge, std::vector<uint8_t>& black, std::vector<Px>& dye)
-{
-    Picture p;
-    if (!read(name, p)) return false;
+// What a point of the picture is as ink: red, green, blue (times the amount; none if the mod's black is used) and the amount.
+struct Inks {
+    const Recipe& r;
     std::array<std::array<float, 3>, 3> c;
-    for (size_t i = 0; i < 3; ++i) c[i] = colour_of(r.ink[i] >> 24 ? r.ink[i] : r.ink[0]);
-    std::vector<std::array<float, 4>> f(p.px.size()); // times the amount
-    for (size_t i = 0; i < f.size(); ++i) {
-        const Px& a = p.px[i];
+    explicit Inks(const Recipe& of) : r(of) { for (size_t i = 0; i < 3; ++i) c[i] = colour_of(r.ink[i] >> 24 ? r.ink[i] : r.ink[0]); }
+    std::array<float, 4> point(const Px& a) const
+    {
         const float o = a[3] / 255.f;
-        if (r.black == 1 || a[3] == 0) { f[i] = {0, 0, 0, o}; continue; }
+        if (r.black == 1 || a[3] == 0) return {0, 0, 0, o};
         std::array<float, 3> q{a[0] / 255.f, a[1] / 255.f, a[2] / 255.f};
         if (r.ink[0] >> 24) {
             float two = q[0], three = q[2], shade = a[1] / 128.f;
@@ -427,12 +423,22 @@ inline bool make(uint64_t name, const Recipe& r, int size, int edge, std::vector
         }
         if (r.black) {
             const float light = .3f * q[0] + .59f * q[1] + .11f * q[2];
-            f[i] = {0, 0, 0, o * std::clamp(1 - .95f * (light - r.dark) / (1 - r.dark), 0.f, 1.f)};
-            continue;
+            return {0, 0, 0, o * std::clamp(1 - .95f * (light - r.dark) / (1 - r.dark), 0.f, 1.f)};
         }
         if (!(r.ink[0] >> 24)) unblue(q);
-        f[i] = {q[0] * o, q[1] * o, q[2] * o, o};
+        return {q[0] * o, q[1] * o, q[2] * o, o};
     }
+};
+
+// The ink, 'size' pixels each way with 'edge' empty ones around, the box stretched over the whole of it: black, and
+// coloured (times the amount) if it has any.
+inline bool make(uint64_t name, const Recipe& r, int size, int edge, std::vector<uint8_t>& black, std::vector<Px>& dye)
+{
+    Picture p;
+    if (!read(name, p)) return false;
+    const Inks inks(r);
+    std::vector<std::array<float, 4>> f(p.px.size()); // times the amount
+    for (size_t i = 0; i < f.size(); ++i) f[i] = inks.point(p.px[i]);
     int w = p.w, h = p.h;
     const int in = size - 2 * edge;
     const float bw = r.box[2] - r.box[0], bh = r.box[3] - r.box[1];

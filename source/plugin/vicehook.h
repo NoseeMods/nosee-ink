@@ -8,6 +8,7 @@
 //   vh_show {on}               our picture on the phone, or the phone's own again
 //   vh_new {k, m, x, y, z, h}  an object or a person of model m
 //   vh_mark, vh_unmark         the studios on the map
+//   vh_light {s, d}           the lamps of a script (s): place, colour, reach and power of one in each line
 //   vh_watch                   from now on "nosee_ink:vh_phone" {open} says whether the phone is out
 #pragma once
 #include "oyun.h"
@@ -149,7 +150,7 @@ inline bool g_changed[2]{}, g_phone_on = false, g_watch = false, g_quit = false,
 inline std::condition_variable g_wake;
 inline std::thread& g_worker = *new std::thread; // never destroyed: the game may close without stop(), and destroying a running thread ends in abort()
 inline std::string g_scripts;
-inline vise_handle_t g_events[9];
+inline vise_handle_t g_events[10];
 
 inline std::string text_of(const std::string& j, const char* key)
 {
@@ -174,6 +175,51 @@ inline double number_of(const std::string& j, const char* key)
     const double v = strtod(j.c_str() + p + k.size(), nullptr);
     return std::isfinite(v) ? v : 0;
 }
+// ---- Lamps ---------------------------------------------------------------------------------------------------------
+// A light lives for one frame: the game empties its list and fills it anew. ViceHook runs the scripts beside that, now
+// before it and now after, and what a script lights before it is gone at once: the studio went dark in every third or
+// fourth frame. So the lamps are kept here and put into the list right after the game has emptied it.
+struct Lamp { Vec at; int r, g, b; float reach, power; };
+struct Lamps { std::vector<Lamp> all; ULONGLONG seen = 0; };
+inline std::mutex g_lamp_lock;
+inline std::map<std::string, Lamps> g_lamps;
+inline void (*o_lights)() = nullptr;
+
+inline std::vector<Lamp> lamps_of(const std::string& s)
+{
+    std::vector<Lamp> out;
+    for (size_t at = 0; at < s.size() && out.size() < 64;) {
+        size_t e = s.find('\n', at);
+        if (e == std::string::npos) e = s.size();
+        const std::string line = s.substr(at, e - at);
+        Lamp l{};
+        if (sscanf_s(line.c_str(), "%f %f %f %d %d %d %f %f", &l.at.x, &l.at.y, &l.at.z, &l.r, &l.g, &l.b, &l.reach, &l.power) == 8) out.push_back(l);
+        at = e + 1;
+    }
+    return out;
+}
+inline bool light(const Lamp& l)
+{
+    alignas(16) const Vec at = l.at;
+    __try { game<void (*)(const Vec*, int, int, int, float, float)>(S_LIGHT)(&at, l.r, l.g, l.b, l.reach, l.power); return true; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+inline void light_all()
+{
+    static bool broken = false;
+    const std::lock_guard<std::mutex> l(g_lamp_lock);
+    const ULONGLONG now = GetTickCount64();
+    for (const auto& [s, q] : g_lamps) {
+        if (broken || now - q.seen > 1000) continue; // its script has stopped
+        for (const Lamp& one : q.all) if (!light(one)) { broken = true; logf("isik verilemedi"); break; }
+    }
+}
+inline void h_lights()
+{
+    o_lights();
+    light_all();
+}
+
 inline void VISE_CALL on_event(void* what, vise_str_view_t, vise_str_view_t data)
 {
     const std::string j(data.data ? data.data : "", data.data ? data.len : 0), s = text_of(j, "s");
@@ -199,6 +245,10 @@ inline void VISE_CALL on_event(void* what, vise_str_view_t, vise_str_view_t data
     case 1: if (auto q = g_lists[t].find(s); q != g_lists[t].end()) q->second.seen = GetTickCount64(); break;
     case 2:
         for (int k = 0; k < 2; ++k) if (g_lists[k].erase(s)) g_changed[k] = true;
+        {
+            const std::lock_guard<std::mutex> k(g_lamp_lock);
+            g_lamps.erase(s);
+        }
         g_wake.notify_all();
         break;
     case 3: {
@@ -216,6 +266,12 @@ inline void VISE_CALL on_event(void* what, vise_str_view_t, vise_str_view_t data
     case 6: g_marks[int(num("n"))] = {spot(), uint32_t(int64_t(num("style"))), uint32_t(int64_t(num("label")))}; break;
     case 7: if (auto m = g_marks.find(int(num("n"))); m != g_marks.end()) { if (m->second.id) g_unmark.push_back(m->second.id); g_marks.erase(m); } break;
     case 8: g_watch = true; break;
+    case 9: {
+        std::vector<Lamp> all = lamps_of(text_of(j, "d"));
+        const std::lock_guard<std::mutex> k(g_lamp_lock);
+        g_lamps[s] = {std::move(all), GetTickCount64()};
+        break;
+    }
     }
 }
 
@@ -334,6 +390,7 @@ inline void show_loop() // draws every frame; the phone; the map
             gone.swap(g_unmark);
             for (const auto& m : g_marks) if (!m.second.id) fresh.push_back(m);
         }
+        if (!o_lights) light_all(); // no hook: as a script would do it
         if (a.on) g_api.drawImage(a.tex[a.at], a.x, a.y, a.w, a.h, 1);
         if (phone) {
             int& layer = b.layer[b.at];
@@ -388,6 +445,7 @@ inline void make_loop() // makes one thing at a time; ViceHook's calls wait a fe
 // SELF: our module; FOLDER: where the scripts' pictures are, with a \ at the end. False: this is not ViceHook, or an old one.
 inline bool start(HMODULE self, const std::string& folder)
 {
+    if (GetModuleHandleW(L"vise_core.dll")) return false; // VISE brings a ViceHook.dll of its own for ViceHook mods
     const HMODULE vh = GetModuleHandleW(L"ViceHook.dll");
     if (!vh) return false;
     bool all = true;
@@ -399,11 +457,12 @@ inline bool start(HMODULE self, const std::string& folder)
     if (!all) return logf("ViceHook surumu eski, 0.26 veya yenisi gerekli"), false;
     g_scripts = folder;
     g_quit = false;
-    static const char* const names[9] = {"draw", "live", "bye", "pic", "show", "new", "mark", "unmark", "watch"};
-    for (int i = 0; i < 9; ++i) {
+    static const char* const names[10] = {"draw", "live", "bye", "pic", "show", "new", "mark", "unmark", "watch", "light"};
+    for (int i = 0; i < 10; ++i) {
         const std::string n = std::string("nosee_ink:vh_") + names[i];
         if (g_host->subscribe_event(g_host->ctx, {n.data(), n.size()}, &on_event, reinterpret_cast<void*>(intptr_t(i)), &g_events[i]) != VISE_OK) logf("%s dinlenemiyor", n.c_str());
     }
+    if (!hook(S_LIGHTS, reinterpret_cast<void*>(&h_lights), reinterpret_cast<void**>(&o_lights), "isik")) o_lights = nullptr;
     g_worker = std::thread(work);
     g_api.scriptRegisterAdditionalThread(self, show_loop);
     for (int i = 0; i < 3; ++i) g_api.scriptRegisterAdditionalThread(self, make_loop);
@@ -419,6 +478,10 @@ inline void stop()
     }
     g_wake.notify_all();
     g_worker.join();
+    {
+        const std::lock_guard<std::mutex> l(g_lamp_lock);
+        g_lamps.clear();
+    }
     g_lists[0].clear(), g_lists[1].clear(), g_new.clear(), g_marks.clear(), g_pictures.clear();
     g_shown[0] = {}, g_shown[1] = {}; // ViceHook takes its textures, layers and marks back itself
     g_watch = g_phone_on = g_phone_open = false;

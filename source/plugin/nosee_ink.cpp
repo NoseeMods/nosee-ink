@@ -24,6 +24,7 @@
 #include "boya.h"
 #include "isaret.h"
 #include "vicehook.h"
+#include "kurulum.h"
 #include <filesystem>
 #include <fstream>
 #include <tuple>
@@ -36,7 +37,7 @@
 namespace {
 using namespace yer;
 
-constexpr const char* kVersion = "0.3.8";
+constexpr const char* kVersion = "0.3.9";
 constexpr float kFrame = 1024.f / 976.f; // the picture has an empty border inside its texture
 constexpr float kWhole = 2.9f;           // metres to the camera that shows the whole body
 constexpr float kOpacity = 0.95f;        // of a new tattoo; most of the game's own have this
@@ -264,6 +265,39 @@ void send_state()
 
 // --- files ----------------------------------------------------------------------------------------------------
 
+// Installed by copying folders, with no setup program: everything lies in one file and the rest is made here, see kurulum.h.
+std::unique_ptr<paket::Store> g_store;
+int g_closed = 0;                  // why there are no studios although the plugin runs; 5 to 8, see desk.CLOSED in nosee_ink.luau
+std::thread g_sheet_maker;
+std::atomic<bool> g_sheet_stop{false};
+std::vector<kurulum::Little> g_little;
+int g_sheets_told = -1;
+
+void make_sheets() // the small pictures of the game's own tattoos, while the game runs
+{
+    if (!g_store) return;
+    for (const Design& d : g_designs) if (d.game) g_little.push_back({strtoull(d.name.c_str() + 2, nullptr, 16), *d.game});
+    const std::wstring dir = kurulum::places_in(oyun_deseni::wide(g_dir.substr(0, g_dir.size() - strlen("\\nosee_ink\\"))), true).scripts;
+    g_sheet_maker = std::thread([dir] {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+        try { kurulum::sheets(g_little, dir, g_sheet_stop, [](const std::string& s) { logf("%s", s.c_str()); }); } catch (const std::exception&) {}
+    });
+}
+void tell_sheets(double dt) // how many are there: a script that asks for one too early never gets it
+{
+    if (g_little.empty()) return;
+    static double wait = 0;
+    if ((wait -= dt) > 0) return;
+    wait = 1;
+    const std::string dir = g_dir.substr(0, g_dir.size() - strlen("nosee_ink\\")) + "scripts\\nosee_ink\\oyun";
+    const int all = int((g_little.size() + 143) / 144);
+    int n = (std::max)(g_sheets_told, 0);
+    while (n < all && GetFileAttributesA((dir + std::to_string(n + 1) + ".png").c_str()) != INVALID_FILE_ATTRIBUTES) ++n;
+    if (n == g_sheets_told) return;
+    g_sheets_told = n;
+    emit("nosee_ink:sheets", "{\"n\":" + std::to_string(n) + "}");
+}
+
 // The game's own tattoos, see oyun_deseni.h. They come after the mod's, before those that are no longer offered. One whose
 // picture is not in the game's files (another version of the game) is left out.
 void load_game_designs()
@@ -343,6 +377,20 @@ bool ready(int design) // its mask is in memory
             for (const auto& done : g_done) for (const Tattoo& t : done) worn = worn || t.design == old;
             if (worn) recent.push_back(old); else g_designs[size_t(old)].mask = nullptr;
         }
+        return true;
+    }
+    if (g_store && !d.user && g_store->has(d.name + ".gri")) {
+        rpf::Bytes b;
+        auto m = std::make_shared<tuval::Mask>();
+        if (!g_store->read(d.name + ".gri", b) || !m->build(std::move(b), 1024)) return logf("maske bozuk: %s", d.name.c_str()), false;
+        if (g_store->has(d.name + ".renk")) {
+            std::vector<std::array<uint8_t, 4>> dye(1024 * 1024);
+            const bool whole = g_store->read(d.name + ".renk", b) && b.size() == dye.size() * 4;
+            if (whole) memcpy(dye.data(), b.data(), b.size());
+            if (!whole || !m->build_dye(std::move(dye))) logf("renk dosyasi bozuk: %s", d.name.c_str());
+        }
+        d.mask = m;
+        d.inks = boya::find(*m);
         return true;
     }
     std::vector<uint8_t> px(1024 * 1024);
@@ -573,7 +621,12 @@ Result g_next;
 bool g_ready = false; // g_next is not on the skin yet
 float g_paint_ms = 0;
 uint32_t g_touch = 0; // see Result
-void drop_order() { g_order = 0; g_ready = false; }
+// The one of the two who is not played stands beside the player in the pause menu: painted once the player's own are done.
+Result g_next_other;
+bool g_ready_other = false;
+int g_order_side = 0;          // whose picture was ordered
+int64_t g_other_change = -1;   // the g_change it was painted from; -1: not painted
+void drop_order() { g_order = 0; g_ready = g_ready_other = false; g_other_change = -1; }
 bool g_fine = true;     // the last one ordered was at full size
 double g_still = 0;     // seconds since the tattoo last changed
 bool up_to_date() { return !g_dirty && !g_order && !g_ready && g_fine; }
@@ -582,35 +635,44 @@ void refresh(double dt)
     if (g_order) {
         std::lock_guard l(g_bench.m);
         if (g_bench.done != g_order) return;
-        g_next = std::move(g_bench.result);
+        const bool mine = g_order_side == g_side;
+        (mine ? g_next : g_next_other) = std::move(g_bench.result);
         g_order = 0;
-        g_ready = true;
-        g_paint_ms = g_next.ms;
-        if (g_mode == PLACE) g_lost = g_next.lost, g_touch = g_next.touch;
+        (mine ? g_ready : g_ready_other) = true;
+        if (mine) g_paint_ms = g_next.ms;
+        if (mine && g_mode == PLACE) g_lost = g_next.lost, g_touch = g_next.touch;
     }
     // The next one is painted while the skin takes this one in.
     if (g_ready && (deri::settled(g_side) || (g_wait += dt) > 0.5) && deri::show(g_side, g_next.paint, g_designs[0].texture, g_mode != OFF)) {
         g_ready = false;
         g_wait = 0;
     }
+    if (g_ready_other && deri::show(1 - g_side, g_next_other.paint, g_designs[0].texture, false, deri::g_other)) g_ready_other = false, g_next_other = {};
     // A picture at full size takes four times as long to make and to hand over: only once the tattoo stands still.
     g_still = g_dirty ? 0 : g_still + dt;
     const bool fine = g_mode != PLACE || (!g_dirty && g_still > 0.15);
-    if (g_ready || !(g_dirty || (fine && !g_fine))) return;
+    const bool mine = !g_ready && (g_dirty || (fine && !g_fine));
+    const int other = 1 - g_side;
+    if (!mine) {
+        if (g_ready || g_ready_other || g_mode != OFF || g_other_change == int64_t(g_change[other])) return;
+        if (g_done[other].empty() && g_other_change < 0) { g_other_change = g_change[other]; return; }
+    }
+    const int side = mine ? g_side : other;
     std::lock_guard l(g_bench.m);
     if (g_bench.asked != g_bench.done) return; // still at one nobody wants any more
     if (!g_bench.started) {
         try { std::thread(work_bench).detach(); } catch (...) { return; }
         g_bench.started = true;
     }
-    g_bench.order = {g_side, g_change[g_side], g_done[g_side], g_mode == PLACE, fine, g_new, {}};
+    g_bench.order = {side, g_change[side], g_done[side], g_mode == PLACE, fine, g_new, {}};
     for (const Tattoo& t : g_bench.order.done) if (g_designs[size_t(t.design)].mask || ready(t.design)) g_bench.order.ink[t.design] = {g_designs[size_t(t.design)].ratio, g_designs[size_t(t.design)].mask, g_designs[size_t(t.design)].inks};
-    regions_of(g_body[g_side]); // made here, the other thread only reads it
+    regions_of(g_body[side]); // made here, the other thread only reads it
     if (g_mode == PLACE) g_bench.order.ink[g_new.design] = {g_designs[size_t(g_new.design)].ratio, g_designs[size_t(g_new.design)].mask, g_designs[size_t(g_new.design)].inks};
     if (!++g_bench.asked) ++g_bench.asked;
     g_order = g_bench.asked;
-    g_dirty = false;
-    g_fine = fine;
+    g_order_side = side;
+    if (mine) g_dirty = false, g_fine = fine;
+    else g_other_change = g_change[side];
     g_bench.cv.notify_one();
 }
 
@@ -1034,6 +1096,8 @@ void undo_edit() // the one being changed goes back as it was
 }
 const char* no_design_file()
 {
+    if (g_closed == 5) return "Your game's folder was not found: write it into nosee_ink/oyun.txt and restart the game";
+    if (g_closed) return "Nosee Ink could not be made ready from your game: vise.log or ViceHook.log says why";
     const char d = g_dir.empty() ? 0 : char(g_dir[0] & ~32); // LarpMoreBetter shows the game its own G: and T:, not the real drives
     return d == 'G' || d == 'T' ? "The design file could not be loaded: move the launcher to another drive than G: or T:" : "The design file could not be loaded: run the setup again";
 }
@@ -1491,10 +1555,12 @@ void VISE_CALL on_tick(void*, double dt)
     }
     if (g_hello && p) {
         g_hello = false;
-        const int why = stream_trouble(g_dir.substr(0, g_dir.size() - strlen("nosee_ink\\")));
-        if (why) logf("the studio files are not loaded (%d): %s", why, why == 1 ? "mods\\stream\\nosee_ink is not complete, run the setup again" : why == 2 ? "VISE skips linked folders (symlinks)" : why == 4 ? "the path of the launcher folder is too long" : "VISE left them out or turned them down, see the lines of vise-vfs");
+        g_sheets_told = -1;
+        const int why = g_closed ? g_closed : stream_trouble(g_dir.substr(0, g_dir.size() - strlen("nosee_ink\\")));
+        if (why) logf("the studio files are not loaded (%d): %s", why, why == 1 ? "mods\\stream\\nosee_ink is not complete, run the setup again" : why > 4 ? "see above" : why == 2 ? "VISE skips linked folders (symlinks)" : why == 4 ? "the path of the launcher folder is too long" : "VISE left them out or turned them down, see the lines of vise-vfs");
         emit("nosee_ink:stream", "{\"why\":" + std::to_string(why) + "}");
     }
+    tell_sheets(dt);
     if (!tuslar::g_block) tuslar::desk(dt);
     if (tuslar::g_desk.left > 0 && g_mode == OFF) {
         char k[80];
@@ -1527,6 +1593,7 @@ void VISE_CALL on_tick(void*, double dt)
             g_tell = true;
         }
     }
+    if (g_side >= 0) deri::g_who.store(g_side, std::memory_order_release);
     deri::g_entity.store(e, std::memory_order_release);
     if (g_side < 0 || !e) { if (g_tell) send_state(); return; }
 
@@ -1592,11 +1659,31 @@ bool find_dir()
         if (s == std::string::npos) return false;
         up.resize(s);
         g_dir = up + "\\nosee_ink\\";
+        if (GetFileAttributesA((up + "\\scripts\\nosee_ink\\nosee_ink.dat").c_str()) != INVALID_FILE_ATTRIBUTES) return true;
         if (GetFileAttributesA((g_dir + "tasarimlar.txt").c_str()) != INVALID_FILE_ATTRIBUTES) return true;
     }
     return false;
 }
 vise_handle_t g_tick, g_event;
+
+// The first start after the folders were copied. False: it did not work, g_closed says why.
+bool prepare()
+{
+    const std::wstring root = oyun_deseni::wide(g_dir.substr(0, g_dir.size() - strlen("\\nosee_ink\\")));
+    const bool vise = GetModuleHandleW(L"vise_core.dll") != nullptr;
+    const kurulum::Places at = kurulum::places_in(root, vise);
+    if (!kurulum::there(at.scripts + L"nosee_ink.dat")) return true; // the setup program was here
+    auto s = std::make_unique<paket::Store>();
+    g_closed = 6;
+    if (!s->open(at.scripts + L"nosee_ink.dat")) return logf("nosee_ink.dat is damaged or not complete, install the mod again"), false;
+    if (!vise && !kurulum::loader_fits(root)) return g_closed = 7, logf("vicerpf_mods.dll is missing or older than 0.2.5: get vicerpf-modloader 0.2.5 or newer (github.com/0x000NULL/vicerpf-modloader) and put it next to ViceHook.dll"), false;
+    const kurulum::Result r = kurulum::first_start(at, *s, [](const std::string& t) { if (t.find("folder was not found") != std::string::npos) g_closed = 5; logf("%s", t.c_str()); });
+    if (r == kurulum::FAILED) return false;
+    g_closed = r == kurulum::MADE && !vise ? 8 : 0; // ViceHook's loader has looked for files already
+    if (r == kurulum::MADE) logf("the studios are ready");
+    g_store = std::move(s);
+    return true;
+}
 } // namespace
 
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
@@ -1613,8 +1700,16 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     if (!right_game()) return VISE_OK;
     if (!find_dir()) return logf("nosee_ink klasoru yok"), VISE_OK;
     vicehook::start(g_self, g_dir.substr(0, g_dir.size() - strlen("nosee_ink\\")) + "scripts\\");
+    bool good = false;
+    try { good = prepare(); } catch (const std::exception& e) { logf("the first start failed: %s", e.what()); }
+    if (!good) { // only says why, in the game
+        g_dead = true;
+        if (host->subscribe_event(host->ctx, {"nosee_ink:cmd", 13}, &on_cmd, nullptr, &g_event) != VISE_OK || host->register_tick(host->ctx, &on_tick, nullptr, &g_tick) != VISE_OK) logf("VISE baglantisi kurulamadi");
+        return VISE_OK;
+    }
     if (!load_designs()) return logf("tasarimlar.txt okunamadi"), VISE_OK;
     if (!yer::load(g_dir + "govde.bin", g_body)) return logf("govde.bin okunamadi"), VISE_OK;
+    make_sheets();
     load_tattoos();
     load_settings();
     {
@@ -1641,6 +1736,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
 }
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1*)
 {
+    g_sheet_stop = true;
+    if (g_sheet_maker.joinable()) g_sheet_maker.join();
     vicehook::stop();
     hidkol::stop();
     poz::end();

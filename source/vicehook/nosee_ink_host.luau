@@ -24,7 +24,6 @@ local NATIVE = { -- by their number in the game: ViceHook knows some under anoth
     ["ENTITY::SET_ENTITY_INVINCIBLE"] = "0x3BD903475A3C78C9",
     ["ENTITY::SET_ENTITY_VISIBLE"] = "0x37B27ED0E86B4B03",
     ["ENTITY::_SET_ENTITY_COORDS_AND_HEADING_NO_OFFSET"] = "0xA3DF0FC3F6E71CA9",
-    ["GRAPHICS::DRAW_LIGHT_WITH_RANGE"] = "0xF206D80B2D261FB3",
     ["HUD::_SET_NEW_WAYPOINT_AT_COORD"] = "0x43D5F41AED047FF0",
     ["MAP::GET_BLIP_COORDS"] = "0x684259FCDFE3CE68",
     ["MAP::IS_WAYPOINT_ACTIVE"] = "0x3954A11BDFD4E440",
@@ -90,6 +89,7 @@ end
 
 local lists = { { now = {}, sent = "", quiet = 0 }, { now = {}, sent = "", quiet = 0 } } -- the screen and the phone
 local target, frame = 0, 0
+local lamps = { now = {}, lit = false } -- lights live for one frame: the plugin keeps ours and lights them in every one
 local phone = { open = false, tiles = {}, watched = false }
 local marks = { n = 0, at = {} }
 
@@ -109,7 +109,15 @@ local function sprite(key, _, x, y, w, h, turn, r, g, b, a, u1, v1, u2, v2)
     list[#list + 1] = string.format("%s %d %d %d %d %d %d %d %d %d %d", key, whole(x, 20000), whole(y, 20000), whole(w, 20000), whole(h, 20000), whole(turn, 1000),
         ((r * 256 + g) * 256 + b) * 256 + a, whole(u1, 65536), whole(v1, 65536), whole(u2, 65536), whole(v2, 65536))
 end
+local function light(x, y, z, r, g, b, reach, power)
+    lamps.now[#lamps.now + 1] = string.format("%.3f %.3f %.3f %d %d %d %.3f %.3f", x, y, z, r, g, b, reach, power)
+end
 local function flush(dt)
+    if #lamps.now > 0 or lamps.lit then
+        lamps.lit = #lamps.now > 0
+        send("light", { d = table.concat(lamps.now, "\n") })
+        lamps.now = {}
+    end
     for i, l in ipairs(lists) do
         local text = table.concat(l.now, "\n")
         l.now = {}
@@ -133,6 +141,7 @@ local function yes()
     return true
 end
 local INSTEAD = {
+    ["GRAPHICS::DRAW_LIGHT_WITH_RANGE"] = light,
     ["0x9F47B86CD5A28148"] = sprite, -- _DRAW_SCRIPT_SPRITE_WITH_UV
     ["0x42128CC45D5AE796"] = yes, -- _IS_TEXTURE_IN_DICT
     ["0xE374C7EB303387C6"] = function() end, -- SET_SCRIPT_GFX_DRAW_ORDER
@@ -264,6 +273,9 @@ local module = require
 local function own_require(name)
     if name == "game_ui" then
         return ui
+    end
+    if name == "ui_kit_draw" then
+        return module("nosee_ink_kit_draw") -- our own copy: the one in "lib" belongs to other mods
     end
     return module(name)
 end

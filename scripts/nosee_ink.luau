@@ -1,11 +1,11 @@
--- Nosee Ink 0.3.8: tattoos anywhere on the body of Jason and Lucia.
+-- Nosee Ink 0.3.9: tattoos anywhere on the body of Jason and Lucia.
 -- This script is the page in the Nosee Mod Menu, the design panel, the keys, the camera and the hints on screen.
 -- Everything that touches the skin, the clothes and the pose is in plugins\nosee_ink.asi (see eklenti\nosee_ink.cpp).
 -- Needs: scripts\nosee_mod_menu.luau, scripts\lib\ui_kit_draw.luau, scripts\nosee_ink\*.png (previews, buttons)
 
 local Draw = require("ui_kit_draw")
 
-local PAGE, VERSION = "nosee_ink", "0.3.8"
+local PAGE, VERSION = "nosee_ink", "0.3.9"
 local OFF, PANEL, PLACE = 0, 1, 2
 local FOV = 40.0
 
@@ -602,6 +602,10 @@ local function sort_packs() -- a design's group is "category>pack"
 end
 
 -- The sheets with the player's own designs get a new name whenever they change; the old ones are let go.
+local sheets_made = math.huge -- of the game's own tattoos
+vise.events.on("nosee_ink:sheets", function(p)
+    sheets_made = type(p) == "table" and tonumber(p.n) or sheets_made
+end)
 local sheets, clock = {}, 0 -- by file: { key, name, used, again }
 local function user_sheet(file)
     local p = sheets[file]
@@ -660,6 +664,9 @@ local function preview(n, x, y, size)
     end
     if game_from ~= nil and n >= game_from then -- fifteen sheets: only those in sight are kept
         local at = n - game_from
+        if math.floor(at / (SHEET * SHEET)) >= sheets_made then -- still being made, see make_sheets in nosee_ink.cpp
+            return
+        end
         local pic, c = user_sheet("oyun" .. math.floor(at / (SHEET * SHEET)) + 1 .. ".png"), at % (SHEET * SHEET)
         if pic ~= nil then
             local u, v = c % SHEET / SHEET, math.floor(c / SHEET) / SHEET
@@ -1468,7 +1475,9 @@ local desk = {
     -- the shop's middle on the floor at the door, its heading, then the whole room: right from, to, into the shop from, to
     shops = { { -1220.1049, 683.7845, 3.3016, 220.177, -2.75, 2.75, 0, 7.4 }, { 1981.1, -150.59, 1.83, 180, -5.3, 5.3, 0, 8.9 } },
     closed = nil, -- why the studios could not be opened: then the place is in front of the door
-    CLOSED = { "Its files are missing: run the Nosee Ink setup again", "VISE skips linked folders (symlinks): install to the real folder", "VISE did not load its files: run the setup again", "The path of the launcher folder is too long" },
+    CLOSED = { "Its files are missing: run the Nosee Ink setup again", "VISE skips linked folders (symlinks): install to the real folder", "VISE did not load its files: run the setup again", "The path of the launcher folder is too long",
+        "Your game folder was not found: write it into nosee_ink/oyun.txt", "It could not be made from your game: the log file says why",
+        "vicerpf_mods.dll is missing or older than 0.2.5", "Restart the game once, then it opens" },
     at = nil, look = 0, beat = 0, want = 0, again = 0, why = "", up = {}, dumb = 0,
     LOST = "Nosee Ink cannot start: its plugin is not running. Close the game and run the setup again",
 }
@@ -1607,10 +1616,22 @@ vise.events.on("nosee_ink:desk", function(k) -- see desk in tuslar.h
     end
 end)
 
+function desk.first(dt) -- installed without the setup program: said once, as soon as the game can be seen
+    if desk.told or (desk.closed or 0) < 5 or s.mode ~= OFF or player() == nil then
+        return
+    end
+    desk.wait = (desk.wait or 12) - dt
+    if desk.wait <= 0 then
+        desk.told = true
+        say(desk.closed == 8 and "Nosee Ink is installed. Restart the game once to open the two studios" or "Nosee Ink cannot open its studios. " .. (desk.CLOSED[desk.closed] or desk.CLOSED[3]))
+        toast_left = 15
+    end
+end
+
 local function tick(dt)
     dt = clamp(tonumber(dt) or 0, 0, 0.25)
     read_keys(dt)
-    for name, f in pairs({ mark = watch_mark, sheets = tidy_sheets }) do -- a fault in these must not take the counter away
+    for name, f in pairs({ mark = watch_mark, sheets = tidy_sheets, first = desk.first }) do -- a fault in these must not take the counter away
         local ok, why = pcall(f, dt)
         if not ok and not desk[name] then
             desk[name] = true

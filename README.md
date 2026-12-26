@@ -5,7 +5,7 @@
 <p align="center"><b>Two tattoo studios for GTA VI. 2,393 tattoos, anywhere on Jason and Lucia.</b></p>
 
 <p align="center">
-<img alt="Version 0.3.8" src="https://img.shields.io/badge/version-0.3.8-e286d2?style=for-the-badge">
+<img alt="Version 0.3.9" src="https://img.shields.io/badge/version-0.3.9-e286d2?style=for-the-badge">
 <img alt="GTA VI 1.0.2.1" src="https://img.shields.io/badge/GTA_VI-1.0.2.1-9058c0?style=for-the-badge">
 <img alt="VISE" src="https://img.shields.io/badge/VISE-0.9.8%2B-6a3d9a?style=for-the-badge">
 <img alt="ViceHook" src="https://img.shields.io/badge/ViceHook-0.28.1%2B-6a3d9a?style=for-the-badge">
@@ -72,6 +72,8 @@ Put PNG, JPG or WEBP pictures in the folder `nosee_ink/User`. With VISE it is ne
 
 ## Install
 
+### With the setup program
+
 1. Close the game.
 2. Unpack the whole zip.
 3. Start `NoseeInkSetup.exe`. Press Enter to install.
@@ -80,9 +82,9 @@ Put PNG, JPG or WEBP pictures in the folder `nosee_ink/User`. With VISE it is ne
 
 **It worked when** the Nosee Ink app is on your phone and the two studios are on the map.
 
-### Rather no .exe?
+### The setup as open Python files
 
-`Nosee-Ink-0.3.8-Python.zip` in [Releases](../../releases/latest) has the same setup as open Python files. You can read every line before you run it. It has both versions, VISE and ViceHook.
+`Nosee-Ink-0.3.9-Python.zip` in [Releases](../../releases/latest) has the same setup as open Python files. You can read every line before you run it. It has both versions, VISE and ViceHook.
 
 1. Install [Python 3.12](https://www.python.org/downloads/) (64-bit).
 2. Close the game and unpack the whole zip.
@@ -108,6 +110,30 @@ If it does not work with your launcher, tell me on GitHub. The mod goes to the p
 
 The setup copies your saves first and builds the studios from your own game files. Windows may warn because it is not signed; the source is on GitHub. To remove the mod, start the setup again and type U.
 
+### No .exe, also for 6Mods Installer
+
+`Nosee-Ink-0.3.9-No-EXE.zip` in [Releases](../../releases/latest) has folders to copy, for VISE and for ViceHook.
+
+**With 6Mods Installer:**
+
+Close the game, install the zip with 6Mods and choose VISE or ViceHook. Read "What you need" above, then start the game.
+
+**By hand:**
+
+1. Close the game.
+2. **VISE:** open the `VISE` folder of the zip and copy `plugins` and `scripts` into your VISE folder, the one with `vise_core.dll` in it.
+3. **ViceHook:** open `ViceHook/mods` in the zip and copy `nosee_ink.asi` and `scripts` into your mods folder.
+4. Start the game and load your story.
+
+**The first start** takes some seconds longer: the mod makes its studios from your own game files. **ViceHook: restart the game once after that**, the screen tells you. The small pictures of the in-game tattoos are ready after a few minutes.
+
+**It worked when** the Nosee Ink app is on your phone and the two studios are on the map.
+
+- **Your launcher:** the mod goes to the place where VISE or ViceHook is, so install that for your launcher first. LarpMoreBetter: that is the folder `bin`.
+- **Update:** install the new zip over the old one. Your tattoos, pictures and settings stay. It also goes over a version that came with the setup program.
+- **"Your game folder was not found" stands on the screen:** write the path of your GTA VI folder (the one with `packs.rpf`) into a text file `oyun.txt` in the folder `nosee_ink`, then start the game again.
+- **Remove:** `README.txt` in the zip lists the files. If you remove the mod with 6Mods, also delete the folder `mods/stream/nosee_ink` (VISE) or `loose/nosee_ink` (ViceHook), the mod made it.
+
 ## Works with other mods
 
 - Trainers and other mods with a menu work beside it. While you place a tattoo, the keys belong to Nosee Ink only.
@@ -118,7 +144,7 @@ The setup copies your saves first and builds the studios from your own game file
 ## Something does not work?
 
 - **No phone app, no studios on the map:** update VISE or ViceHook first. Then check that you installed into the folder your launcher starts the game from.
-- **"The studio is closed" stands on the screen, or white blocks stand in place of the studio:** the mod loader did not load the studio files. Run the setup again and read its last lines. Put your launcher into a normal folder, for example `C:/Games`, not into a linked one (symlink) and not on a drive with the letter G: or T:. Until then you can get a tattoo in front of the door.
+- **"The studio is closed" stands on the screen, or white blocks stand in place of the studio:** the mod loader did not load the studio files. Install the mod again (the setup says in its last lines what is wrong). Put your launcher into a normal folder, for example `C:/Games`, not into a linked one (symlink) and not on a drive with the letter G: or T:. Until then you can get a tattoo in front of the door.
 - **You are in the studio and nothing happens:** walk in and press E (controller: right on the D-pad). If the mod cannot start, the reason stands on the screen. Send it to me with your log.
 - **Still a problem?** Tell me here: https://github.com/NoseeMods/nosee-ink/issues . Write what happens and which launcher you use, and drop your log file into the box: `vise.log` beside `vise_core.dll`, or `ViceHook.log` in the mods folder. It can hold your Windows user name, so have a look at it first.
 

@@ -29,11 +29,11 @@ Close the game first. Delete only what is in this list. Other mods use the folde
 - `nosee_ink.asi`
 - `scripts\nosee_ink.luau`, `scripts\nosee_ink_studio.luau`, `scripts\nosee_ink_phone.luau`
 - `scripts\nosee_ink`
-- `scripts\lib\nosee_ink_host.luau`
+- `scripts\lib\nosee_ink_host.luau` and the three `scripts\lib\nosee_ink_kit_...` files
 - `loose\nosee_ink`
 - `nosee_ink` (your tattoo list and your own pictures are in here)
 
-The files `scripts\lib\ui_kit_...` came with the mod as well. Other scripts may use them, so you can leave them.
+Leave the files `scripts\lib\ui_kit_...`: other mods use them. The setup never removes them.
 
 ## Changed from VISE to ViceHook, or to another launcher?
 
