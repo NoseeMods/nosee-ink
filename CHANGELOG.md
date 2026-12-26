@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.6 (2026-12-26)
+
+### New
+
+- **One key anywhere in the studio.** Walk in: "Get tattooed" and its key now stand on the screen. Press E (controller: right on the D-pad) and it starts. This no longer needs the artist, the game's own list or what the game focuses, and the key is read in several ways at once. Focusing the artist as before still works too.
+- **Stretch a tattoo to one side only.** On the rows Width and Length, press X (X on Xbox, Square on PlayStation) to choose which way it grows: both ways as before, only up or only down, only left or only right. The other end stays where it is. A small arrow on the row shows the way. Up is the top of the tattoo itself, also when it is turned. On all other rows X still mirrors the tattoo.
+
+### Fixed
+
+- **"Get tattooed" is grey, does not appear, or nothing happens when you press it.** See the new key above. If the game does not allow the start for a moment, the mod now keeps asking by itself instead of giving up, and if it really cannot start, the reason stands on the screen.
+- **Two doors over each other in the studio, and only one of them opens.** The game can bring its own closed door back. The mod now clears it away all the time while you are near, in both studios.
+
 ## 0.3.5 (2026-12-25)
 
 ### Fixed

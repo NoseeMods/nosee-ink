@@ -153,6 +153,33 @@ inline bool sample() // false: another window is in front
     for (int i = 0; i < kCount; ++i) if (kol::key(kKeys[i], g_placing)) g_raw[i] = SHORT(0x8000);
     return ours;
 }
+// In front of the counter of a studio, no session on: E, and right on the directional buttons of a controller. Read here
+// as well as in the script, so that one of the two sees it whatever the launcher does. Nothing is kept from anybody.
+struct Desk { int e = 0, pad = 0; bool down_e = true, down_pad = true; double left = 0; }; // e, pad: presses so far
+inline Desk g_desk;
+inline void look_desk(bool e, bool tapped, bool pad)
+{
+    if (e || tapped) { if (!g_desk.down_e) ++g_desk.e; }
+    g_desk.down_e = e;
+    if (pad && !g_desk.down_pad) ++g_desk.pad;
+    g_desk.down_pad = pad;
+}
+inline void desk(double dt)
+{
+    if (g_desk.left <= 0) return;
+    if ((g_desk.left -= dt) <= 0) { g_desk.down_e = g_desk.down_pad = true; return; } // what is down next time was not meant for us
+    DWORD pid = 0;
+    const HWND w = GetForegroundWindow();
+    const bool ours = w && GetWindowThreadProcessId(w, &pid) && pid == GetCurrentProcessId();
+    const Fn ask = o_async ? o_async : &GetAsyncKeyState;
+    bool any = false;
+    SHORT e = 0;
+    if (ours) for (int k : kKeys) { const SHORT r = ask(k); any |= r < 0; if (k == 'E') e = r; }
+    kol::read(ours, any);
+    if (any) g_device = kol::NO_PAD;
+    else if (kol::g_now.kind) g_device = kol::g_now.kind;
+    look_desk(e < 0, (e & 1) != 0, (kol::g_now.b & kol::RIGHT) != 0);
+}
 
 // Every tick. 'mine': the session is on and the menu is closed. Afterwards the keys still held are kept back until they
 // are let go, so that the last press does not start something in another mod.

@@ -1,11 +1,11 @@
--- Nosee Ink 0.3.5: tattoos anywhere on the body of Jason and Lucia.
+-- Nosee Ink 0.3.6: tattoos anywhere on the body of Jason and Lucia.
 -- This script is the page in the Nosee Mod Menu, the design panel, the keys, the camera and the hints on screen.
 -- Everything that touches the skin, the clothes and the pose is in plugins\nosee_ink.asi (see eklenti\nosee_ink.cpp).
 -- Needs: scripts\nosee_mod_menu.luau, scripts\lib\ui_kit_draw.luau, scripts\nosee_ink\*.png (previews, buttons)
 
 local Draw = require("ui_kit_draw")
 
-local PAGE, VERSION = "nosee_ink", "0.3.5"
+local PAGE, VERSION = "nosee_ink", "0.3.6"
 local OFF, PANEL, PLACE = 0, 1, 2
 local FOV = 40.0
 
@@ -84,7 +84,7 @@ local function read_keys(dt)
     else
         now, long, hit, again = {}, {}, {}, {}
         for _, k in ipairs({ "BACK", "RETURN", "SPACE" }) do
-            local ok, v = pcall(vise.input.is_down, k)
+            local ok, v = pcall(function() return vise.input.is_down(k) end)
             now[k] = ok and v == true
         end
     end
@@ -115,7 +115,7 @@ local function send_page()
     for _, p in ipairs(STUDIOS) do
         items[#items + 1] = {
             id = p.id, type = "toggle", value = target.id == p.id, label = p.name,
-            help = "Marks this studio on the map and shows the way there. Walk in and talk to the artist to get tattooed.",
+            help = "Marks this studio on the map and shows the way there. Walk in and press E (controller: right on the D-pad) to get tattooed.",
         }
     end
     for _, item in ipairs({
@@ -377,7 +377,7 @@ local GLYPHS = {}
 for row, names in ipairs({
     { "cross", "circle", "square", "triangle", "l1", "r1", "l2", "r2", "l3", "r3", "ls", "rs", "dpad", "dpad_lr", "dpad_ud", "warn" },
     { "W", "A", "S", "D", "Q", "E", "R", "F", "Z", "C", "X", "V", "H", "up", "down", "left" },
-    { "right", "mouse", "wheel", "lmb", "rmb", "pointer", "folder", "lr_keys", "ud_keys", "G" },
+    { "right", "mouse", "wheel", "lmb", "rmb", "pointer", "folder", "lr_keys", "ud_keys", "G", "dpad_r" },
 }) do
     for i, name in ipairs(names) do
         GLYPHS[name] = { i - 1, row - 1, 1 }
@@ -407,11 +407,11 @@ end
 -- What is pressed for what, by the device used last. Everything the keyboard does a controller does too.
 local BUTTONS = {
     [0] = { ok = { "Enter" }, back = { "Back" }, alt = { "X" }, hair = { "H" }, view = { "V" }, tabs = { "Q", "E" }, packs = { "F", "R" }, near = { "C", "Z" }, look = { "rmb" },
-        ink = { "Space" }, move = { "W", "A", "S", "D" }, drag = { "rmb", "mouse" }, turn_cam = { "mouse" }, size = { "wheel" }, turn = { "Q", "E" }, fast = { "Shift" }, rows = { "ud_keys" }, change = { "lr_keys" }, areas = { "G" }, toggle = { "Space" } },
+        ink = { "Space" }, move = { "W", "A", "S", "D" }, drag = { "rmb", "mouse" }, turn_cam = { "mouse" }, size = { "wheel" }, turn = { "Q", "E" }, fast = { "Shift" }, rows = { "ud_keys" }, change = { "lr_keys" }, areas = { "G" }, toggle = { "Space" }, take = { "E" } },
     [1] = { ok = { "btn_a" }, back = { "btn_b" }, alt = { "btn_x" }, hair = { "btn_y" }, view = { "btn_r3" }, tabs = { "btn_lb", "btn_rb" }, packs = { "btn_lt", "btn_rt" }, near = { "btn_l3" },
-        look = { "btn_rs" }, turn_cam = { "btn_rs" }, ink = { "btn_a" }, move = { "btn_ls" }, size = { "btn_lt", "btn_rt" }, turn = { "btn_lb", "btn_rb" }, fast = { "btn_l3" }, rows = { "btn_dpad_ud" }, change = { "btn_dpad_lr" }, toggle = { "btn_a" } },
+        look = { "btn_rs" }, turn_cam = { "btn_rs" }, ink = { "btn_a" }, move = { "btn_ls" }, size = { "btn_lt", "btn_rt" }, turn = { "btn_lb", "btn_rb" }, fast = { "btn_l3" }, rows = { "btn_dpad_ud" }, change = { "btn_dpad_lr" }, toggle = { "btn_a" }, take = { "dpad_r" } },
     [2] = { ok = { "cross" }, back = { "circle" }, alt = { "square" }, hair = { "triangle" }, view = { "r3" }, tabs = { "l1", "r1" }, packs = { "l2", "r2" }, near = { "l3" },
-        look = { "rs" }, turn_cam = { "rs" }, ink = { "cross" }, move = { "ls" }, size = { "l2", "r2" }, turn = { "l1", "r1" }, fast = { "l3" }, rows = { "dpad_ud" }, change = { "dpad_lr" }, toggle = { "cross" } },
+        look = { "rs" }, turn_cam = { "rs" }, ink = { "cross" }, move = { "ls" }, size = { "l2", "r2" }, turn = { "l1", "r1" }, fast = { "l3" }, rows = { "dpad_ud" }, change = { "dpad_lr" }, toggle = { "cross" }, take = { "dpad_r" } },
 }
 local function button(what, x, y, h, color) -- one or two glyphs; returns their width
     local w = 0
@@ -466,6 +466,7 @@ local tabs = {} -- { name, id, items, lines, height, sel, scroll, to }; an item:
 local tab = 3
 local kept = {} -- by a tab's name: what was chosen there
 local row_at = 2 -- of the list while placing
+local pull = { wide = 0, tall = 0 } -- which end moves when it is stretched. 0: both, 1: only the right or upper one, -1: only the left or lower one
 -- The parts of the body: their names, where the tattoo lies and where it is switched off. list: in the order shown, those
 -- it lies on first; at: the chosen one, by its number.
 local areas = { open = false, names = {}, touch = {}, hide = {}, list = {}, lies = 0, at = 1 }
@@ -977,6 +978,21 @@ local function draw_areas()
     end
     hints({ { "rows", "SELECT" }, { "toggle", "ON / OFF" }, { "back", "CLOSE" } })
 end
+-- Small arrows for the ends that move, from x on
+local function ends(x, mid, tall, way, color)
+    for _, to in ipairs({ -1, 1 }) do
+        if way == 0 or way == to then
+            local cx = way == 0 and x + (to > 0 and 25 or 7) or x + 7
+            for i = 0, 4 do -- from the tip to the foot
+                if tall then
+                    Draw.rect(cx - 1.5 * i - 1, mid - to * (6 - 3 * i) - 1.5, 3 * i + 2, 3, color)
+                else
+                    Draw.rect(cx + to * (6 - 3 * i) - 1.5, mid - 1.5 * i - 1, 3, 3 * i + 2, color)
+                end
+            end
+        end
+    end
+end
 local function draw_place()
     if areas.open then
         return draw_areas()
@@ -1015,7 +1031,10 @@ local function draw_place()
         elseif i ~= row_at - 1 then
             Draw.rect(X0, y + PITCH - 1, W - 2 * X0, 1, LINE)
         end
-        put(ROW_NAMES[id], X0 + 16, mid - CAP / 2, { color = color })
+        local named = put(ROW_NAMES[id], X0 + 16, mid - CAP / 2, { color = color })
+        if pull[id] ~= nil and (on or pull[id] ~= 0) then
+            ends(X0 + 30 + named, mid, id == "tall", pull[id], color)
+        end
         local right = x1 - 14
         local function words(text, r, max)
             put(text, r, mid - CAP / 2, { color = color, align = "right", max = max })
@@ -1100,7 +1119,7 @@ local function draw_place()
         local w = button(h[1], x, y, 34)
         put(h[2], x + math.max(w, 76) + 12, y + 9, { cap = 16.5, color = MUTED })
     end
-    local l = { { "ink", num("edit") ~= 0 and "SAVE" or "INK IT" }, { "alt", "MIRROR" }, { "hair", "HAIR" }, { "back", "CANCEL" } }
+    local l = { { "ink", num("edit") ~= 0 and "SAVE" or "INK IT" }, { "alt", pull[ROWS[row_at]] ~= nil and "DIRECTION" or "MIRROR" }, { "hair", "HAIR" }, { "back", "CANCEL" } }
     if device == 0 then -- a controller opens it with its row
         table.insert(l, 3, { "areas", "AREAS" })
     end
@@ -1364,7 +1383,7 @@ local function place_keys(t)
     if id == "size" then
         t.grow, t.sgrow = clamp(t.grow + held, -1, 1), clamp(t.sgrow + step, -1, 1)
     elseif id == "wide" or id == "tall" then
-        t[id], t["s" .. id] = held, step
+        t[id], t["s" .. id], t["p" .. id] = held, step, pull[id]
     elseif id == "angle" then
         t.rot, t.srot = clamp(t.rot + held, -1, 1), clamp(t.srot + step, -1, 1)
     elseif id == "ink" then
@@ -1379,7 +1398,10 @@ local function place_keys(t)
             cmd({ act = "swap", n = at[1].list[(at[2] - 1 + by) % #at[1].list + 1].n })
         end
     end
-    if hit.X or id == "mirror" and step ~= 0 then
+    if hit.X and pull[id] ~= nil then -- both ends, the right or lower one, the left or upper one
+        local first = id == "wide" and 1 or -1
+        pull[id] = pull[id] == 0 and first or pull[id] == first and -first or 0
+    elseif hit.X or id == "mirror" and step ~= 0 then
         cmd({ act = "flip" })
     end
     if id == "areas" and step > 0 then
@@ -1437,11 +1459,151 @@ local function session(dt)
     end
 end
 
+-- The counter --------------------------------------------------------------------------
+-- Everywhere inside a studio "Get tattooed" and its key stand on the screen, and the key starts it. This needs
+-- nothing but the place where the player stands: not the artist, not the game's own list, not what the game focuses,
+-- not the other scripts. The key is read in every way there is, each for itself, and one that sees it is enough.
+-- What the game refuses for a moment is asked again for a while; what stays refused is said on the screen.
+local desk = {
+    -- the shop's middle on the floor at the door, its heading, then the whole room: right from, to, into the shop from, to
+    shops = { { -1220.1049, 683.7845, 3.3016, 220.177, -2.75, 2.75, 0, 7.4 }, { 1981.1, -150.59, 1.83, 180, -5.3, 5.3, 0, 8.9 } },
+    at = nil, look = 0, beat = 0, want = 0, again = 0, why = "", up = {}, dumb = 0,
+    LOST = "Nosee Ink cannot start: its plugin is not running. Close the game and run the setup again",
+}
+function desk.place() -- the number of the studio the player is in
+    local ped = player()
+    if ped == nil then
+        return nil
+    end
+    local ok, x, y, z = call("0x6C660BB25792A0F9", "h,b->v3", ped, true) -- ENTITY::GET_ENTITY_COORDS
+    if not ok or type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then
+        return nil
+    end
+    for i, p in ipairs(desk.shops) do
+        local c, n, dx, dy = math.cos(math.rad(p[4])), math.sin(math.rad(p[4])), x - p[1], y - p[2]
+        local side, deep = dx * c + dy * n, dy * c - dx * n
+        if side > p[5] and side < p[6] and deep > p[7] and deep < p[8] and z - p[3] > -1 and z - p[3] < 2.6 then
+            return i
+        end
+    end
+    return nil
+end
+function desk.phone() -- its owner scrolls with the same button
+    local ok, out = pcall(function() return vise.gameui.phone.is_open() end)
+    return ok and out == true
+end
+function desk.fresh(name, down) -- true when it goes down; what was down before does not count
+    local up = desk.up[name]
+    desk.up[name] = not down
+    return down and up == true
+end
+function desk.pressed() -- by which way, or nil
+    local function asks(f, k)
+        local ok, v = pcall(function() return vise.input[f](k) end)
+        return ok and v == true
+    end
+    local ok, v = call("0x6A8DA5B50C5DE432", "i32,u32->b", 0, 0x82A9B758) -- PAD::IS_CONTROL_PRESSED, SCRIPT_PAD_RIGHT
+    local got = desk.e ~= nil and desk.e_was ~= nil and desk.e > desk.e_was and "plugin" or nil
+    local pad = desk.r ~= nil and desk.r_was ~= nil and desk.r > desk.r_was and "plugin pad" or nil
+    desk.e_was, desk.r_was = desk.e, desk.r
+    local a, b = desk.fresh("key", asks("is_down", "E")), desk.fresh("pad", asks("pad_is_down", "DPAD_RIGHT"))
+    local c = desk.fresh("game", ok and v == true and not asks("is_down", "RIGHT") and not asks("is_down", "D"))
+    got = got or a and "key" or nil
+    pad = pad or b and "pad" or c and "game" or nil
+    if got == nil and pad ~= nil and not desk.phone() then
+        got = pad
+    end
+    return got
+end
+function desk.start()
+    desk.want, desk.again, desk.why, desk.put = 8, 0, "", 2
+end
+function desk.put_away(dt) -- the phone first: its keys would stay on the screen. True while it is still out; after two seconds it starts anyway
+    desk.put = (desk.put or 0) - dt
+    if desk.put <= 0 or not desk.phone() then
+        desk.put = 0
+        return false
+    end
+    if desk.put % 0.4 > 0.25 then -- the game's own key for back, pressed again and again: an open page closes first
+        call("0x045C4FA1175DA798", "i32,u32,f32->b", 0, 0x308588E6, 1.0) -- PAD::SET_CONTROL_VALUE_NEXT_FRAME, GAME_MENU_CANCEL
+    end
+    return true
+end
+function desk.step(dt)
+    if desk.want > 0 then -- on its way
+        desk.want, desk.again = desk.want - dt, desk.again - dt
+        if s.mode ~= OFF then
+            desk.want = 0
+        elseif desk.want <= 0 or not heard and desk.want < 5 or string.find(desk.why, "file", 1, true) then
+            desk.want = 0
+            say(not heard and desk.LOST or desk.why ~= "" and desk.why or "It could not start just now, please try again")
+            vise.log("[nosee_ink] dovme baslamadi: " .. toast)
+        elseif not desk.put_away(dt) and desk.again <= 0 then
+            desk.again = 0.5
+            cmd({ act = "enter" })
+        end
+        return
+    end
+    desk.look = desk.look - dt
+    if desk.look <= 0 then
+        local at = s.mode == OFF and not menu_open and desk.place() or nil
+        desk.look = at ~= nil and 0.1 or 0.3
+        if at ~= desk.at then
+            desk.at, desk.up, desk.beat, desk.e, desk.r, desk.e_was, desk.r_was = at, {}, 0, nil, nil, nil, nil
+        end
+    end
+    if desk.at == nil then
+        return
+    end
+    desk.dumb = heard and 0 or desk.dumb + dt
+    desk.beat = desk.beat - dt
+    if desk.beat <= 0 then
+        desk.beat = 0.2
+        cmd({ act = "desk" })
+    end
+    local how = desk.pressed()
+    if how ~= nil then
+        vise.log("[nosee_ink] tezgah " .. desk.at .. ": basildi, yol " .. how)
+        vise.events.emit("nosee_ink:begin", { shop = desk.at }) -- the studio script puts the player on the mat; it starts without that too
+        desk.start()
+        desk.again, desk.at, desk.look = 0.3, nil, 0
+        toast_left = 0
+    end
+end
+function desk.draw() -- small, at the bottom in the middle
+    local lost = desk.dumb > 10
+    local text = lost and desk.LOST or desk.want > 0 and "One moment" or "Get tattooed"
+    local h, gap = 38, 14
+    local icon = lost and glyph_size("warn", h) or desk.want > 0 and 0 or button_width("take", h)
+    gap = icon > 0 and gap or 0
+    local w = icon + gap + put(text, 0, 0, { measure = true }) + 40
+    local x, y = (Draw.width() - w) / 2, 880
+    Draw.rect(x, y, w, 56, PANEL_INK)
+    Draw.rect(x, y + 53, w, 3, PINK)
+    if lost then
+        glyph("warn", x + 20, y + 8, h)
+    elseif icon > 0 then
+        button("take", x + 20, y + 8, h)
+    end
+    put(text, x + 20 + icon + gap, y + 27 - CAP / 2, {})
+end
+vise.events.on("nosee_ink:desk", function(k) -- see desk in tuslar.h
+    if type(k) == "table" and s.mode == OFF then
+        desk.e, desk.r = tonumber(k.e), tonumber(k.r)
+        device = tonumber(k.d) or 0
+    end
+end)
+
 local function tick(dt)
     dt = clamp(tonumber(dt) or 0, 0, 0.25)
     read_keys(dt)
-    watch_mark(dt)
-    tidy_sheets(dt)
+    for name, f in pairs({ mark = watch_mark, sheets = tidy_sheets }) do -- a fault in these must not take the counter away
+        local ok, why = pcall(f, dt)
+        if not ok and not desk[name] then
+            desk[name] = true
+            vise.log("[nosee_ink] hata " .. name .. ": " .. tostring(why))
+        end
+    end
     hello_in = hello_in - dt
     if not heard and hello_in <= 0 then
         hello_in = 1
@@ -1451,10 +1613,11 @@ local function tick(dt)
         want_enter = want_enter - dt
         if not menu_open and not (now.BACK or now.RETURN) then
             want_enter = 0
-            cmd({ act = "enter" })
+            desk.start()
         end
     end
     toast_left = math.max(0, toast_left - dt)
+    desk.step(dt)
     if s.mode ~= OFF then
         session(dt)
         view_age = view_age + dt
@@ -1465,7 +1628,8 @@ local function tick(dt)
     end
     -- Only with a Nosee Mod Menu that does not know "nosee:close" yet.
     local text = want_enter > 0 and want_enter < 28.5 and menu_open and "Close the menu with Delete, the tattoo panel will open" or toast_left > 0 and toast or nil
-    if s.mode == OFF and text == nil then
+    local counter = s.mode == OFF and not menu_open and (desk.at ~= nil or desk.want > 0)
+    if s.mode == OFF and text == nil and not counter then
         return
     end
     Draw.begin_frame(dt)
@@ -1477,6 +1641,9 @@ local function tick(dt)
     end
     if text ~= nil then
         draw_toast(text)
+    end
+    if counter then
+        desk.draw()
     end
     Draw.end_frame()
 end
@@ -1649,13 +1816,15 @@ vise.events.on("nosee_ink:state", function(p)
     if was ~= s.mode then
         mode_age, areas.open, inks.open = 0, false, false
         if s.mode == PLACE then
-            row_at = 2
+            row_at, pull.wide, pull.tall = 2, 0, 0
         end
     end
     s.side = tonumber(p.side) or -1
     s.count, s.erased = tonumber(p.count) or 0, tonumber(p.erased) or 0
     s.note = type(p.note) == "string" and p.note or ""
-    if s.note ~= "" then
+    if s.note ~= "" and desk.want > 0 and s.mode == OFF then
+        desk.why = s.note -- asked again in a moment; said if it stays so
+    elseif s.note ~= "" then
         say(s.note)
     end
     if was == OFF and s.mode ~= OFF then

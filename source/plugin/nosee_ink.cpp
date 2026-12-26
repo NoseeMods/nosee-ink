@@ -33,7 +33,7 @@
 namespace {
 using namespace yer;
 
-constexpr const char* kVersion = "0.3.5";
+constexpr const char* kVersion = "0.3.6";
 constexpr float kFrame = 1024.f / 976.f; // the picture has an empty border inside its texture
 constexpr float kWhole = 2.9f;           // metres to the camera that shows the whole body
 constexpr float kOpacity = 0.95f;        // of a new tattoo; most of the game's own have this
@@ -73,6 +73,7 @@ std::string g_note = "";
 poz::Frame g_frame;
 struct { float x = 0, y = 0, rot = 0, grow = 0, zoom = 0, fade = 0, wide = 0, tall = 0; bool fast = false; } g_in; // keys held for long
 struct { float x = 0, y = 0, rot = 0, grow = 0, zoom = 0, fade = 0, wide = 0, tall = 0; } g_step;                      // single presses: one step each
+struct { float wide = 0, tall = 0; } g_pull; // which end moves when it is stretched. 0: both, 1: only the right or the upper one, -1: only the left or the lower one
 struct { V3 p, look, up{0, 0, 1}, n{0, 1, 0}, cup{0, 0, 1}, out; float dist = 0.9f; bool set = false, free = false, rest = false; float yaw = 0, pitch = 0, wait = 0; } g_cam;
 struct { float x = 0, y = 0, wheel = 0; } g_slide, g_point; // the mouse since it was last used: on the skin, and on the panel
 struct { bool set = false; Tattoo t; } g_last[2];           // where the last one was put, or left when the player went back
@@ -670,6 +671,7 @@ V3 body_way(float kx, float ky, bool goes_on)
     up = quarter(up, at.n, g_quarter);
     return norm(cross(up, at.n) * kx + up * ky);
 }
+float angle_of(const Spot& s);
 constexpr float kReach = 0.9f;          // metres: the usual distance of the camera. Zoom does not change how fast it goes
 constexpr float kHigh = 0.72794f; // of what the camera sees, one metre away: 2 tan(FOV / 2), see the script
 // A key pressed once makes one step: 2 mm at the usual distance, one degree, a millimetre of size, one per cent. With
@@ -680,14 +682,15 @@ void move_new(float dt)
     const float big = g_in.fast ? 5.f : 1.f;
     const bool stick = !g_menu && (kol::g_now.lx != 0 || kol::g_now.ly != 0);
     if (stick) g_in.x = kol::g_now.lx, g_in.y = kol::g_now.ly;
-    auto slide = [](V3 dir, float way) { // the tattoo stands as it stood, wherever on the body it goes
+    auto slide = [](V3 dir, float way, bool upright = true) { // the tattoo stands as it stood, wherever on the body it goes. Returns the way made
         const V3 from = dir, n = g_new.at.n;
         const float made = walk(g_body[g_side], g_new.at, dir, way);
         const V3 a = norm(flat(from, n)), b = norm(flat(dir, g_new.at.n)); // up turns with the way it went
         g_ahead = b * dot(g_ahead, a) + cross(g_new.at.n, b) * dot(g_ahead, cross(n, a));
-        if (made <= 0) return;
-        steady(g_new.at, up_at(g_new.at), g_angle, made);
+        if (made <= 0) return 0.f;
+        if (upright) steady(g_new.at, up_at(g_new.at), g_angle, made);
         g_dirty = true;
+        return made;
     };
     const bool go = g_in.x != 0 || g_in.y != 0, tap = g_step.x != 0 || g_step.y != 0;
     const bool held = go && g_hold > 0;
@@ -725,9 +728,21 @@ void move_new(float dt)
     if (g_step.grow != 0) change(g_new.size, (std::round(g_new.size * 1000) + g_step.grow * (g_in.fast ? 10.f : 1.f)) / 1000, 0.03f, 0.55f);
     if (g_in.fade != 0) change(g_new.opacity, g_new.opacity + g_in.fade * dt * (g_in.fast ? 0.8f : 0.4f), 0.1f, 1.f);
     if (g_step.fade != 0) change(g_new.opacity, (std::round(g_new.opacity * 100) + g_step.fade * big) / 100, 0.1f, 1.f);
-    for (const auto& [v, held, step] : {std::tuple{&g_new.wide, g_in.wide, g_step.wide}, {&g_new.tall, g_in.tall, g_step.tall}}) {
-        if (held != 0) change(*v, *v + held * dt * (g_in.fast ? 1.f : 0.5f), -1.f, 1.f);
+    for (const auto& [v, on, step] : {std::tuple{&g_new.wide, g_in.wide, g_step.wide}, {&g_new.tall, g_in.tall, g_step.tall}}) {
+        const float was = *v;
+        if (on != 0) change(*v, *v + on * dt * (g_in.fast ? 1.f : 0.5f), -1.f, 1.f);
         if (step != 0) change(*v, (std::round(*v * 20) + step * (g_in.fast ? 4.f : 1.f)) / 20, -1.f, 1.f);
+        // One end stays where it is: the middle goes half as far as the picture has grown. Where the skin ends it does not grow on.
+        const bool tall = v == &g_new.tall;
+        if (const float pull = tall ? g_pull.tall : g_pull.wide; pull != 0 && *v != was) {
+            const float ratio = g_designs[size_t(g_new.design)].ratio, w = ratio >= 1 ? g_new.size : g_new.size * ratio;
+            const float way = (tall ? w / ratio : w) * (std::exp2(*v) - std::exp2(was)) / 2 * pull;
+            const Spot at = g_new.at;
+            const V3 up = norm(flat(at.up, at.n)), to = tall ? up : cross(up, at.n), ahead = g_ahead;
+            // Turned upright on the way, the end that has to stay would swing round the middle.
+            if (slide(way < 0 ? to * -1 : to, std::fabs(way), false) < std::fabs(way) * 0.95f) g_new.at = at, g_ahead = ahead, *v = was;
+            else g_angle = angle_of(g_new.at);
+        }
     }
     g_step = {0, 0, 0, 0, g_step.zoom};
     g_slide = {};
@@ -971,9 +986,15 @@ void undo_edit() // the one being changed goes back as it was
     g_edit.at = -1;
     ++g_change[g_side];
 }
+const char* no_design_file()
+{
+    const char d = g_dir.empty() ? 0 : char(g_dir[0] & ~32); // LarpMoreBetter shows the game its own G: and T:, not the real drives
+    return d == 'G' || d == 'T' ? "The design file could not be loaded: move the launcher to another drive than G: or T:" : "The design file could not be loaded: run the setup again";
+}
 void enter()
 {
     if (g_mode != OFF) return;
+    if (g_dead) return note(no_design_file());
     const Ped p = player();
     if (g_side < 0 || !g_models || !g_mounted) return note("The game is still loading, try again shortly");
     if (!g_body[g_side].ready() || g_designs.empty()) return note("Mod files are missing");
@@ -1220,12 +1241,14 @@ void VISE_CALL on_cmd(void*, vise_str_view_t, vise_str_view_t data)
     if (act("move")) {
         auto axis = [&](const char* k) { return float(std::clamp(number(j, k), -1.0, 1.0)); };
         g_in = {axis("x"), axis("y"), axis("rot"), axis("grow"), axis("zoom"), axis("fade"), axis("wide"), axis("tall"), number(j, "fast") != 0};
+        g_pull = {axis("pwide"), axis("ptall")};
         g_menu = number(j, "menu") != 0;
         if (const double w = number(j, "panel", -1); w >= 0 && w < 1500) g_panel = float(w);
         auto steps = [&](const char* k, float& to) { to = std::clamp(to + float(std::clamp(number(j, k), -5.0, 5.0)), -20.f, 20.f); };
         steps("sx", g_step.x); steps("sy", g_step.y); steps("srot", g_step.rot); steps("sgrow", g_step.grow); steps("szoom", g_step.zoom); steps("sfade", g_step.fade); steps("swide", g_step.wide); steps("stall", g_step.tall);
     } else if (act("hello")) g_tell = true, send_designs(), send_user();
     else if (act("enter")) enter();
+    else if (act("desk")) tuslar::g_desk.left = 0.6; // the script says so again as long as the player is there
     else if (act("exit")) leave();
     else if (act("pick")) pick(int(number(j, "n", -1)));
     else if (act("ok")) confirm();
@@ -1337,9 +1360,15 @@ void VISE_CALL on_tick(void*, double dt)
     if (g_models && !g_mounted) {
         g_mounted = mount((g_dir + "nosee_ink.ttpf").c_str());
         logf("tasarim dokulari: %s", g_mounted ? "yuklendi" : "YUKLENEMEDI");
-        if (!g_mounted) g_dead = true, note("The design file could not be loaded"), send_state();
+        if (!g_mounted) g_dead = true, note(no_design_file());
     }
-    if (g_dead) return;
+    if (!tuslar::g_block) tuslar::desk(dt);
+    if (tuslar::g_desk.left > 0 && g_mode == OFF) {
+        char k[80];
+        snprintf(k, sizeof k, "{\"e\":%d,\"r\":%d,\"d\":%d}", tuslar::g_desk.e, tuslar::g_desk.pad, tuslar::g_device);
+        emit("nosee_ink:desk", k);
+    }
+    if (g_dead) { if (g_tell) send_state(); return; } // still says why when somebody asks
     uintptr_t e = 0;
     if (p && side >= 0) e = entity_of(p);
     static Ped last;

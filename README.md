@@ -5,7 +5,7 @@
 <p align="center"><b>Two tattoo studios for GTA VI. 2,393 tattoos, anywhere on Jason and Lucia.</b></p>
 
 <p align="center">
-<img alt="Version 0.3.5" src="https://img.shields.io/badge/version-0.3.5-e286d2?style=for-the-badge">
+<img alt="Version 0.3.6" src="https://img.shields.io/badge/version-0.3.6-e286d2?style=for-the-badge">
 <img alt="GTA VI 1.0.2.1" src="https://img.shields.io/badge/GTA_VI-1.0.2.1-9058c0?style=for-the-badge">
 <img alt="VISE" src="https://img.shields.io/badge/VISE-0.9.8%2B-6a3d9a?style=for-the-badge">
 <img alt="ViceHook" src="https://img.shields.io/badge/ViceHook-0.28.1%2B-6a3d9a?style=for-the-badge">
@@ -24,7 +24,7 @@ Nosee Ink opens two tattoo studios in GTA VI. Put any tattoo on Jason and Lucia:
 
 - **2,393 tattoos.** 293 new designs, and 2,100 tattoos from the game itself, also the ones no shop sells.
 - **Everything is free.** No tattoo costs money in the game right now.
-- **Any place, any size, any color.** Move, turn, stretch, mirror and fade a tattoo, or wrap it round an arm or a leg. The face works too.
+- **Any place, any size, any color.** Move, turn, stretch (both ways or to one side only), mirror and fade a tattoo, or wrap it round an arm or a leg. The face works too.
 - **Your own designs.** Put your pictures in a folder and use them as tattoos.
 - **Remove old tattoos.** Take off the tattoos you got in the game before, and bring them back if you change your mind.
 - **Two studios** with an artist, customers, furniture and lights: Nosee Ink Northside and Nosee Ink Beachside.
@@ -41,8 +41,8 @@ Nosee Ink opens two tattoo studios in GTA VI. Put any tattoo on Jason and Lucia:
 ## How to get a tattoo
 
 1. Open the map. On the left, choose the Nosee Ink symbol and pick one of the two studios. It is marked on the map. (VISE. With ViceHook, look for the two tattoo signs on the map or use the Nosee Ink app on your phone.)
-2. Walk into the studio.
-3. **Hold the right mouse button (LT on Xbox, L2 on PlayStation)** to focus the artist. Keep holding it and press **Shift (A / Cross)** on **Get tattooed**. If the line is grey or missing, look at the artist from nearby and press the same buttons.
+2. Walk into the studio. **Get tattooed** and its key appear at the bottom of the screen.
+3. **Press E (controller: right on the D-pad).**
 4. Choose a design, put it where you want it and confirm. All keys are shown at the bottom right of the screen.
 
 ![On the map](assets/on-the-map.jpg)
@@ -82,7 +82,7 @@ Put PNG, JPG or WEBP pictures in the folder `nosee_ink/User`. With VISE it is ne
 
 ### Rather no .exe?
 
-`Nosee-Ink-0.3.5-Python.zip` in [Releases](../../releases/latest) has the same setup as open Python files. You can read every line before you run it. It has both versions, VISE and ViceHook.
+`Nosee-Ink-0.3.6-Python.zip` in [Releases](../../releases/latest) has the same setup as open Python files. You can read every line before you run it. It has both versions, VISE and ViceHook.
 
 1. Install [Python 3.12](https://www.python.org/downloads/) (64-bit).
 2. Close the game and unpack the whole zip.
@@ -117,7 +117,7 @@ The setup copies your saves first and builds the studios from your own game file
 ## Something does not work?
 
 - **No phone app, no studios on the map:** update VISE or ViceHook first. Then check that you installed into the folder your launcher starts the game from.
-- **You are in the studio and nothing happens:** hold the right mouse button (LT / L2) to focus the artist.
+- **You are in the studio and nothing happens:** walk in and press E (controller: right on the D-pad). If the mod cannot start, the reason stands on the screen. Send it to me with your log.
 - **Still a problem?** Tell me here: https://github.com/NoseeMods/nosee-ink/issues . Write what happens and which launcher you use, and drop your log file into the box: `vise.log` beside `vise_core.dll`, or `ViceHook.log` in the mods folder. It can hold your Windows user name, so have a look at it first.
 
 **Thank you to everyone who reports problems to us. You make this mod better.**

@@ -1,4 +1,4 @@
--- Nosee Ink 0.3.5, the studios: two shops of the city whose doors are closed in the game become tattoo studios with furniture,
+-- Nosee Ink 0.3.6, the studios: two shops of the city whose doors are closed in the game become tattoo studios with furniture,
 -- light, an artist, customers, signs and a mark on the map. Written in the subset shared by Luau and plain Lua, so it can
 -- be tested outside the game. The rooms, signs and floors are models made by the setup from the player's own game files.
 
@@ -153,7 +153,7 @@ local DECOR = {
 }
 -- The second studio, 10 x 8.6 m: the counter on the left, seats on the right, two places to work at the back.
 local DECOR_BIG = {
-    { "prop_am_door_com_01a_l", -2.418, 0.032, -0.058, 0, 0 }, -- turns on its hinge, see DOORS
+    { "prop_am_door_com_01a_r", -2.418, 0.032, -0.058, 180, 0 }, -- turns on its hinge, see DOORS. The game's own is the "_l": ours must be another model, see watch_shut
     { "mint_mdnhc_counter_wood_ecl_01b", -3.818, 2.5, 0, 90, 0 },
     { "mint_art_wall_tat_01a", -4.938, 2.5, 1.75, 90, -0.444 },
     { "veg_pot_croton_int_02", -3.398, 1.6, 0.898, 28, 0 },
@@ -588,17 +588,24 @@ local function start_decor(i)
     end
     decor.shop, decor.told, decor.clock = i, false, 0
 end
--- The closed doors of the game are hidden again should they be back.
-local function shut_out()
-    for _, d in ipairs(SHUT[decor.shop][7]) do
-        local ok, h = call("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", d[2], d[3], d[4], 0.5, vise.mm3_64(d[1]), 0, false)
-        local ok2, seen = false, nil
-        if ok and type(h) == "string" and vise.native.handle_valid(h) and not decor.held[h] then -- in the second studio ours is of the same model
-            ok2, seen = call("ENTITY::IS_ENTITY_VISIBLE", "h->b", h)
-        end
-        if ok2 and seen == true then
-            call("ENTITY::CREATE_MODEL_HIDE", "v3,f32,u64,b,b->", d[2], d[3], d[4], 1.0, vise.mm3_64(d[1]), true, false)
-            vise.log("[nosee_ink_studio] oyunun kapisi geri gelmis, yine gizlendi: " .. d[1])
+-- The closed doors of the game can come back when the city is loaded anew, and then nothing tells us: they are not objects
+-- that can be found. So whoever is near has them hidden again and again. The order takes effect at once and does nothing to
+-- a door that is hidden already. It hides everything of that model there, ours too, so ours may not be of the same one.
+local shut_look = 0
+local function watch_shut(dt)
+    shut_look = shut_look - dt
+    if shut_look > 0 or not opened then
+        return
+    end
+    shut_look = 1
+    local me = where()
+    for i, p in ipairs(SHUT) do
+        if me ~= nil and far(me, p) < 60 then
+            for _, d in ipairs(p[7]) do -- taken back first, so that there is always only one order
+                local model = vise.mm3_64(d[1])
+                call("ENTITY::REMOVE_MODEL_HIDE", "v3,f32,u64,b,b->", d[2], d[3], d[4], 1.0, model, true, false)
+                call("ENTITY::CREATE_MODEL_HIDE", "v3,f32,u64,b,b->", d[2], d[3], d[4], 1.0, model, true, false)
+            end
         end
     end
 end
@@ -607,9 +614,6 @@ end
 local function missing()
     decor.at = (decor.at or 0) % #decor.items + 1
     local s = decor.items[decor.at]
-    if decor.at == 1 then
-        shut_out()
-    end
     if s.h == nil or (s.again or 0) >= 5 then
         return false
     end
@@ -2295,21 +2299,32 @@ local function face_door()
         call("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, h)
     end
 end
-local function begin()
-    local a = ANCHOR[crew.shop]
+local function begin(shop) -- shop: started at the counter of that one, nosee_ink.luau does the rest
+    local a, to = ANCHOR[shop or crew.shop], shop ~= nil and PLAN[shop][9] or SPOT
     local turn = math.rad(a[4])
     local c, n = math.cos(turn), math.sin(turn)
-    if put(a[1] + SPOT[1] * c - SPOT[2] * n, a[2] + SPOT[1] * n + SPOT[2] * c, a[3] + 1) then
+    local there = put(a[1] + to[1] * c - to[2] * n, a[2] + to[1] * n + to[2] * c, a[3] + 1)
+    if there then
         local ok, ped = call("PLAYER::PLAYER_PED_ID", "->h")
         if ok then
             call("TASK::CLEAR_PED_TASKS", "h,b,b->", ped, true, true)
         end
         talk.turn = 1.5
         face_door()
-        vise.log("[nosee_ink_studio] dovme basliyor")
+    end
+    vise.log("[nosee_ink_studio] dovme basliyor, yerinde " .. tostring(there == true))
+    if shop == nil then
         vise.events.emit("nosee:set", { page = "nosee_ink", item = "yap" })
     end
 end
+vise.events.on("nosee_ink:begin", function(p) -- the key at the counter
+    local shop = type(p) == "table" and tonumber(p.shop) or nil
+    if shop ~= nil and ANCHOR[shop] ~= nil and talk.mode == 0 then
+        close_row()
+        talk.start = nil
+        begin(shop)
+    end
+end)
 local function conversation(dt)
     if crew.shop == nil then
         talk.start, talk.turn = nil, nil
@@ -2403,7 +2418,7 @@ end
 
 -- An automatic door: its two halves slide behind the windows for everybody who comes near, and back again.
 -- metres to the right when open. The door of the second studio turns instead, away from the one who comes, like a door that is pushed.
-local DOORS = { prop_am_door_com_06a_l = -0.96, prop_am_door_com_06a_r = 0.96, prop_am_door_com_01a_l = "turns" }
+local DOORS = { prop_am_door_com_06a_l = -0.96, prop_am_door_com_06a_r = 0.96, prop_am_door_com_01a_r = "turns" }
 local door = { open = 0, wide = false, look = 0, side = 1 } -- side 1: turns into the shop
 -- Where a door belongs that stands open that far: x, y, heading
 local function door_place(s, open)
@@ -2455,7 +2470,6 @@ local function guard_door(dt)
         return
     end
     guard.look = 0.5
-    shut_out()
     for _, s in ipairs(decor.items) do
         if DOORS[s.name] ~= nil then
             for _, mission in ipairs({ true, false }) do
@@ -2710,6 +2724,7 @@ vise.on_tick(function(dt)
     part("watch_frames", watch_frames, dt)
     part("dim_lamps", dim_lamps, dt, lit or signs.up)
     part("draw_lamps", draw_lamps, dt)
+    part("watch_shut", watch_shut, dt)
     part("furnish", furnish, dt)
     part("hang", hang, dt)
     part("dress", dress, dt)
@@ -2734,4 +2749,4 @@ if type(vise.on_unload) == "function" then
         clear_crew()
     end)
 end
-vise.log("[nosee_ink_studio] 0.3.5 hazir")
+vise.log("[nosee_ink_studio] 0.3.6 hazir")
