@@ -9,7 +9,7 @@
 namespace tuslar {
 
 // In the order of KEYS in scripts\nosee_ink.luau
-constexpr int kKeys[] = {'W', 'A', 'S', 'D', 'Q', 'E', 'R', 'F', 'Z', 'C', 'X', VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_SPACE, VK_BACK, VK_LSHIFT, 'V', 'H', VK_LBUTTON, VK_RBUTTON, 'G'};
+constexpr int kKeys[] = {'W', 'A', 'S', 'D', 'Q', 'E', 'R', 'F', 'Z', 'C', 'X', VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_SPACE, VK_BACK, VK_LSHIFT, 'V', 'H', VK_LBUTTON, VK_RBUTTON, 'G', VK_MBUTTON, VK_LCONTROL, 'Y', '1', '2', '3', '4', '5'};
 
 using Fn = SHORT(WINAPI*)(int);
 inline Fn o_async = nullptr, o_state = nullptr;

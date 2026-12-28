@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.10 (2026-12-28)
+
+### Fixed
+
+- **"Nosee Ink cannot start: its plugin is not running" with Tequila.** Tequila adds a part of its own to the game in memory, and the mod took that for another version of the game. Now it accepts that too, as long as the game itself is 1.0.2.1. If anything is still missing with Tequila, please tell us.
+- **"The design file could not be loaded".** Tattoos did not start when the path of your launcher had a letter outside of English in it, for example é, ü or я in your user name. Now such folders work. If the game still cannot open the file, the mod tries a copy in ProgramData, and the log says what was tried.
+
+### New
+
+- **Tattoo your partner.** Play as Jason or Lucia and tattoo the other one yourself when they stand next to you: Nosee Mod Menu, Nosee Ink, Tattoo Lucia (or Jason).
+- **Tattoo machine and inks.** For your own work you need a machine and the right colors. Buy them on the new Supplies page. One bottle is good for 10 tattoos. Every save has its own supplies.
+- **Studio prices.** The artist now asks for money, more for a large or detailed tattoo. Changing a tattoo you already have is free. You can switch the prices off in the Nosee Mod Menu: Nosee Ink, Studio prices.
+- With ViceHook everything stays free, because it gives mods no way to use your money.
+
+### Experimental: a first look at 0.4.0
+
+- **Draw your own tattoo on the skin.** Open the User tab and choose "Draw it yourself (experimental)". You draw straight onto the body, yours or your partner's, and turn it around while you work. There is a brush (round, soft, spray), an eraser, a color picker, stencils made from any design, and fill, with size, spacing, opacity, 32 colors, undo and redo. It works with mouse, keyboard and controller. You need the tattoo machine and the inks. Saved drawings are under My tattoos, and you can open them again to go on.
+- This is an early version to try out. The finished one comes with 0.4.0, and a lot can still change until then. Tell us what you would like to have in it.
+
 ## 0.3.9 (2026-12-26)
 
 ### New

@@ -2,7 +2,7 @@
 // frame; for the player's skeleton it is given an empty frame instead, in which every bone falls back to its rest
 // pose, and only the arms, what surrounds the shoulders and the thighs get a rotation of their own: the legs stand a
 // little apart, or a tattoo between them could be seen from nowhere. The skin then has the shape the tattoo surface was
-// made from. The bones under the skin of the shoulder turn along: with the arm alone the shoulder caves in.
+// made from. While the player draws on the skin the arms and legs stay at rest too. The bones under the skin of the shoulder turn along: with the arm alone the shoulder caves in.
 #pragma once
 #include "oyun.h"
 #include "yerlesim.h"
@@ -97,10 +97,13 @@ inline std::atomic<bool> g_legs{false}; // they were found and are turned
 inline std::atomic<uintptr_t> g_skel{0};
 inline std::atomic<bool> g_on{false}, g_ready{false}, g_failed{false};
 inline std::atomic<uint32_t> g_runs{0};
+inline std::atomic<bool> g_rest{false};  // hold the rest pose itself: there the skin lies exactly where the surface is, see posed_now() in nosee_ink.cpp
 inline std::atomic<bool> g_known{false}; // g_arm holds this body's arms
 inline int g_restarts = 0;
 inline int g_bone[kBones] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}; // set before g_on
 inline Q g_local[kBones];
+inline V3 g_at_rest[kBones];            // where these bones are in the rest pose, in the ped's space
+inline std::atomic<uint32_t> g_rest_known{0}; // which of them, a bit each
 inline std::array<int, kSoftBones> g_soft_bone = [] { std::array<int, kSoftBones> a; a.fill(-1); return a; }(); // left, right, left ...; -1: this body has none, or it is left as it is
 inline Q g_soft[kSoftBones];
 inline int g_count = 0;
@@ -206,12 +209,20 @@ inline bool hold(uintptr_t s)
         if (!g_ready.load(std::memory_order_acquire)) {
             g_count = n;
             o_pose(s, v, g_none);
+            uint32_t known = 0;
+            for (int i = 0; i < kBones; ++i) if (g_bone[i] >= 0 && g_bone[i] < n) if (const Xf* x = object(s, g_bone[i])) g_at_rest[i] = x->p, known |= 1u << i;
+            g_rest_known.store(known, std::memory_order_release);
             if (!solve(s)) return false;
             g_legs.store(solve_legs(s), std::memory_order_release);
             g_known.store(true, std::memory_order_release);
             g_ready.store(true, std::memory_order_release);
         }
         if (n != g_count) return false;
+        if (g_rest.load(std::memory_order_acquire)) {
+            o_pose(s, v, g_none);
+            g_runs.fetch_add(1, std::memory_order_relaxed);
+            return true;
+        }
         memcpy(v + 4, g_local, sizeof g_local);
         memcpy(v + 4 * (1 + kBones), g_soft, sizeof g_soft);
         const bool legs = g_legs.load(std::memory_order_relaxed);

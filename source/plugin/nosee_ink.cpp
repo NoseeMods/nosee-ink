@@ -9,7 +9,11 @@
 //   plugin -> script  "nosee_ink:state"  {mode, side, count, erased, note, designs}   when something changed
 //   plugin -> script  "nosee_ink:mine" and "nosee_ink:designs"   {v, i, of, text}   the tattoos on the body and the designs, see send_list
 //   plugin -> script  "nosee_ink:user"   {v, i, of, text}   the player's own designs, see send_user
-//   plugin -> script  "nosee_ink:cam"    {p, f, u, size, ang, ink, bad, flip, free, n, dist, hair, edit, part}   every frame while tattooing, in the ped's own space
+//   plugin -> script  "nosee_ink:cam"    {p, f, u, size, ang, ink, bad, flip, free, n, dist, hair, edit, part, price, need}   every frame while tattooing, in the ped's own space
+//   plugin -> script  "nosee_ink:kit"    {m, b, prices, partner}   what the player owns: the machine, the uses left in each bottle; see send_kit
+//   plugin -> script  "nosee_ink:pay"    {sum, what}   something was bought and is in the list: the script takes the money
+//   plugin -> script  "nosee_ink:art" {n, back, c}   the drawing on the skin: strokes, strokes taken back, the colour picked
+//   plugin -> script  "nosee_ink:wet" {t}            what was just drawn and is not on the skin yet: "x y radius colour ..."
 //   plugin -> script  "nosee_ink:inks"   {inks}   while placing: the inks of the design, see send_inks; "tint" (n, c) changes one
 //   plugin -> script  "nosee_ink:keys"   {m, p, l, r, d, x, y, w}   every frame while tattooing: our keys as bits: held, pressed, held for long, pressed or repeating (tuslar.h);
 //                                          the device used last; in the panel how far the mouse and its wheel went
@@ -18,10 +22,14 @@
 #include "girdiler.h"
 #include "poz.h"
 #include "tuslar.h"
+#include "yol.h"
 #include "fare.h"
 #include "kullanici.h"
 #include "oyun_deseni.h"
 #include "boya.h"
+#include "atolye.h"
+#include "cizim.h"
+#include "mercek.h"
 #include "isaret.h"
 #include "vicehook.h"
 #include "kurulum.h"
@@ -37,12 +45,12 @@
 namespace {
 using namespace yer;
 
-constexpr const char* kVersion = "0.3.9";
+constexpr const char* kVersion = "0.3.10";
 constexpr float kFrame = 1024.f / 976.f; // the picture has an empty border inside its texture
 constexpr float kWhole = 2.9f;           // metres to the camera that shows the whole body
 constexpr float kOpacity = 0.95f;        // of a new tattoo; most of the game's own have this
 
-struct Design { std::string name, title, group; uint64_t texture; float ratio; std::shared_ptr<tuval::Mask> mask; bool user = false; std::shared_ptr<oyun_deseni::Recipe> game; boya::Inks inks; }; // inks: found together with the mask; mask: read when first needed; user: made of the player's own picture; game: a tattoo of the game, read from its files
+struct Design { std::string name, title, group; uint64_t texture; float ratio; std::shared_ptr<tuval::Mask> mask; bool user = false; std::shared_ptr<oyun_deseni::Recipe> game; boya::Inks inks; std::shared_ptr<const cizim::Ops> drawn = nullptr; }; // drawn: made by the player on the skin, see cizim.h; inks: found together with the mask; mask: read when first needed; user: made of the player's own picture; game: a tattoo of the game, read from its files
 struct Tattoo {
     int design = 0;
     Spot at;
@@ -53,7 +61,7 @@ struct Tattoo {
     uint32_t hide = 0; // parts of the body it is not shown on: a bit for each of kParts
     boya::Tint tint{}; // other colours for the inks of the design
 };
-enum Mode { OFF, PANEL, PLACE };
+enum Mode { OFF, PANEL, PLACE, DRAW };
 
 std::vector<Design> g_designs;
 std::vector<Tattoo> g_done[2];
@@ -75,15 +83,18 @@ bool g_menu = false; // the Nosee Mod Menu is open
 double g_check = 0;   // then: seconds until the result is looked at
 std::string g_note = "";
 poz::Frame g_frame;
+// The T is only followed roughly (to_ped is up to 3 cm off at shoulders and thighs): enough to place a tattoo, but a line
+// has to be under the pointer. So while drawing the body is held in its rest pose, where nothing has to be guessed.
+bool posed_now() { return g_mode != DRAW && poz::g_known.load(std::memory_order_acquire); }
 struct { float x = 0, y = 0, rot = 0, grow = 0, zoom = 0, fade = 0, wide = 0, tall = 0; bool fast = false; } g_in; // keys held for long
 struct { float x = 0, y = 0, rot = 0, grow = 0, zoom = 0, fade = 0, wide = 0, tall = 0; } g_step;                      // single presses: one step each
 struct { float wide = 0, tall = 0; } g_pull; // which end moves when it is stretched. 0: both, 1: only the right or the upper one, -1: only the left or the lower one
-struct { V3 p, look, up{0, 0, 1}, n{0, 1, 0}, cup{0, 0, 1}, out; float dist = 0.9f; bool set = false, free = false, rest = false; float yaw = 0, pitch = 0, wait = 0; } g_cam;
+struct { V3 p, look, up{0, 0, 1}, n{0, 1, 0}, cup{0, 0, 1}, out, focus; float dist = 0.9f; bool set = false, free = false, rest = false; float yaw = 0, pitch = 0, wait = 0; } g_cam;
 struct { float x = 0, y = 0, wheel = 0; } g_slide, g_point; // the mouse since it was last used: on the skin, and on the panel
 struct { bool set = false; Tattoo t; } g_last[2];           // where the last one was put, or left when the player went back
 struct { int at = -1; Tattoo was; } g_edit;                 // a finished one that is being changed: its number and how it was
 double g_spin = 0;                     // seconds the tattoo has been turning
-float g_panel = 744;                   // how much of the screen's left the panel covers, in 1080ths of the height
+float g_panel = 744;                   // how much of the screen's left the panel covers, in 1080ths of the height; below 0: of its right
 int g_look = -1;                       // the finished tattoo the camera shows while the list is open
 double g_mouse[2]{};                   // for the log: how far the mouse went
 
@@ -254,14 +265,44 @@ void take_user() // what the thread has found
     g_tell = true; // titles in the list of the tattoos on the body
 }
 
+void send_kit();
 void send_state()
 {
     send_mine();
+    send_kit();
     const std::string j = "{\"mode\":" + std::to_string(int(g_mode)) + ",\"side\":" + std::to_string(g_side) + ",\"count\":" +
                     std::to_string(g_side < 0 ? 0 : g_done[g_side].size()) + ",\"erased\":" + std::to_string(g_side < 0 ? 0 : giysi::g_erased[g_side].size()) + ",\"note\":\"" + g_note + "\"}";
     emit("nosee_ink:state", j);
     g_tell = false;
 }
+
+// --- the machine, the ink, the prices ---------------------------------------------------------------------------
+
+atolye::Kit g_kit;       // of the save that is played
+bool g_prices = true;    // the artist wants money
+void send_kit()
+{
+    std::string b;
+    for (int n : g_kit.ink) b += (b.empty() ? "" : ",") + std::to_string(n);
+    emit("nosee_ink:kit", "{\"m\":" + std::to_string(int(g_kit.machine)) + ",\"b\":\"" + b + "\",\"prices\":" + std::to_string(int(g_prices)) + ",\"partner\":" + std::to_string(int(g_on_partner)) + "}");
+}
+void pay(int sum, const char* what) { if (sum > 0) emit("nosee_ink:pay", "{\"sum\":" + std::to_string(sum) + ",\"what\":\"" + what + "\"}"); }
+uint32_t need_of(const Tattoo& t) { return atolye::needs(g_designs[size_t(t.design)].inks, t.tint); }
+int price_of(const Tattoo& t) // what the artist asks for it
+{
+    static std::map<int, atolye::Shape> known;
+    const Design& d = g_designs[size_t(t.design)];
+    auto k = known.find(t.design);
+    if (k == known.end()) {
+        if (!d.mask) return 0;
+        k = known.emplace(t.design, atolye::shape_of(*d.mask)).first;
+    }
+    const float w = d.ratio >= 1 ? t.size : t.size * d.ratio;
+    return atolye::price(k->second, w * std::exp2(t.wide), w / d.ratio * std::exp2(t.tall), d.inks.size());
+}
+// For the one being placed: what is to be paid, and which bottles are missing. One that is only changed costs nothing.
+int price_now() { return g_mode == PLACE && g_edit.at < 0 && g_prices && !g_on_partner ? price_of(g_new) : 0; }
+uint32_t missing_now() { return g_mode == PLACE && g_edit.at < 0 && g_on_partner ? g_kit.missing(need_of(g_new)) : 0; }
 
 // --- files ----------------------------------------------------------------------------------------------------
 
@@ -421,6 +462,33 @@ int add_user(const std::string& id) // from what was kept of the picture; it may
     return int(g_designs.size()) - 1;
 }
 
+// --- drawings: a design each, made by the player on the skin; its file is nosee_ink/cizimler/<name>.ciz
+std::string drawing_file(const std::string& name) { return g_dir + "cizimler\\" + name + ".ciz"; }
+int design_of_drawing(const std::string& name, std::shared_ptr<const cizim::Ops> ops)
+{
+    static const auto none = [] { auto m = std::make_shared<tuval::Mask>(); m->build(std::vector<uint8_t>(64 * 64, 0), 64); return m; }();
+    g_designs.push_back({name, "My drawing", "-", 0, 1, none, true, nullptr, {}, std::move(ops)}); // it has no picture, so an empty one stands there
+    return int(g_designs.size()) - 1;
+}
+int add_drawing(const std::string& name) // -1: its file is missing or damaged
+{
+    std::ifstream f(drawing_file(name), std::ios::binary);
+    const std::vector<uint8_t> b{std::istreambuf_iterator<char>(f), {}};
+    auto ops = std::make_shared<cizim::Ops>();
+    if (!f || !cizim::unpack(b, *ops)) return logf("cizim okunamadi: %s", name.c_str()), -1;
+    for (auto& o : *ops) if (o->s) { // the designs that were pressed on
+        int d = design_named(o->s->name.c_str());
+        if (d < 0 && o->s->name.starts_with("u_")) d = add_user(o->s->name);
+        if (d < 0 || !ready(d)) { logf("cizimdeki tasarim yok: %s", o->s->name.c_str()); continue; }
+        auto s = std::make_shared<cizim::Stencil>(*o->s);
+        s->ratio = g_designs[size_t(d)].ratio, s->mask = g_designs[size_t(d)].mask, s->inks = g_designs[size_t(d)].inks;
+        auto n = std::make_shared<cizim::Op>(*o);
+        n->s = std::move(s);
+        o = std::move(n);
+    }
+    return design_of_drawing(name, std::move(ops));
+}
+
 std::vector<std::string> g_unknown; // saved tattoos whose design is not installed: kept in the file as they are
 std::string save_file() { return g_dir + "dovmelerim.txt"; } // of all saves that have no list of their own yet
 std::string lists() { return g_dir + "kayitlar\\"; }
@@ -437,7 +505,7 @@ std::string tattoo_text()
             text += b;
         }
     for (const std::string& u : g_unknown) text += u;
-    return text;
+    return text + g_kit.text();
 }
 std::string whole_text() // the tattoos, and the game's own that were taken off: e = which, k = out of which outfits
 {
@@ -461,12 +529,14 @@ bool read_list(const std::string& path) // adds to what is there
         int s = 0;
         giysi::Page g;
         if (line[0] == '#') { sscanf(line, "# Nosee Ink %d:", &made); continue; }
+        if (g_kit.read(line)) continue;
         if (line[0] == 'e') { if (sscanf(line, "e %d %x %x", &s, &g.item.hash, &g.item.state) == 3 && (s == 0 || s == 1)) giysi::g_erased[s].push_back(g.item); continue; }
         if (line[0] == 'k') { if (sscanf(line, "k %d %x %x %x", &s, &g.name, &g.item.hash, &g.item.state) == 4 && (s == 0 || s == 1)) giysi::g_pages[s].push_back(g); continue; }
         if (sscanf(line, "%d %63s %f %f %f %f %f %f %f %f %f %f %f %d %d %f %f %u %x %x %x %x", &s, name, &p.x, &p.y, &p.z, &n.x, &n.y, &n.z, &u.x, &u.y, &u.z, &t.size, &t.opacity, &t.flip, &t.wrap, &t.wide, &t.tall, &t.hide, &t.tint[0], &t.tint[1], &t.tint[2], &t.tint[3]) < 13 ||
             (s != 0 && s != 1) || !(t.size >= 0.02f && t.size <= 0.7f)) continue;
         t.design = design_named(name);
         if (t.design < 0 && !strncmp(name, "u_", 2)) t.design = add_user(name);
+        if (t.design < 0 && !strncmp(name, "c_", 2)) t.design = add_drawing(name);
         if ((made == 1 && t.opacity == 0.92f) || (made == 2 && t.opacity == 0.8f)) t.opacity = kOpacity;
         t.opacity = std::clamp(t.opacity, 0.1f, 1.f);
         t.hide &= (1u << kPartCount) - 1;
@@ -515,13 +585,18 @@ struct Order {
     std::vector<Tattoo> done;
     bool placing = false, fine = true; // fine: at full size
     Tattoo now;
-    struct Of { float ratio = 1; std::shared_ptr<tuval::Mask> mask; boya::Inks inks; };
+    struct Of { float ratio = 1; std::shared_ptr<tuval::Mask> mask; boya::Inks inks; std::shared_ptr<const cizim::Ops> drawn; };
     std::map<int, Of> ink; // of each design in it: g_designs may grow meanwhile
+    bool drawing = false;
+    cizim::Ops ops;        // the drawing that is being made
+    uint32_t upto = 0;     // dabs made so far, see g_art
+    bool quick = false;    // parts of the body on which nothing has changed keep the picture made before
 };
 struct Result {
     deri::Paint paint[kCats];
     float lost = 0, ms = 0;
     uint32_t touch = 0; // parts of the body the tattoo being placed lies on, the hidden ones too
+    uint32_t upto = 0, leaked = 0; // of the drawing: dabs that are in it; the stroke with a bucket that found no edge
 };
 struct {
     std::mutex m;
@@ -558,10 +633,15 @@ Result work(const Order& o)
     static struct {
         tuval::Map map[2][kCats];
         tuval::Sheet base[kCats]; // the finished tattoos
+        cizim::Canvas canvas;     // the drawing that is being made
         int side = -1;
         uint32_t change = 0;
+        deri::Paint last[kCats];  // what came out the last time
+        int kind = -1;            // and of what: 0 the finished ones alone, 1 with one being placed, 2 with a drawing; -1: nothing yet
+        bool under[kCats]{};      // the one being placed lay on that part
+        uint32_t rim[kCats]{};    // see colour_dye
     } bench[2]; // draft and fine
-    auto& [map, base, side, change] = bench[o.fine];
+    auto& [map, base, canvas, side, change, last, kind, under, rim] = bench[o.fine];
     const int n = o.fine ? tuval::kFine : tuval::kDraft;
     const double t0 = now_ms();
     const Mesh& m = g_body[o.side];
@@ -574,29 +654,87 @@ Result work(const Order& o)
         const float w = (ratio >= 1 ? t.size : t.size * ratio) * kFrame;
         return tuval::Look{t.at, w * std::exp2(t.wide), w / ratio * std::exp2(t.tall), t.opacity, t.flip != 0, mask.get(), t.wrap != 0, &region, t.hide, nullptr};
     };
+    auto press = [&](const cizim::Stencil& s, float alpha, tuval::Sheet (&to)[kCats]) {
+        const std::shared_ptr<tuval::Mask> ink = tinted({s.ratio, s.mask, s.inks, nullptr}, s.tint);
+        const float w = (s.ratio >= 1 ? s.size : s.size * s.ratio) * kFrame;
+        tuval::paint(m, map[o.side], tuval::Look{s.at, w, w / s.ratio, alpha, false, ink.get(), false, &region, 0, nullptr}, to);
+    };
     if (side != o.side || change != o.change) {
         for (auto& s : base) s.clear();
-        for (const Tattoo& t : o.done) tuval::paint(m, map[o.side], look(t), base);
+        for (const Tattoo& t : o.done) {
+            const auto& drawn = o.ink.at(t.design).drawn;
+            if (!drawn) { tuval::paint(m, map[o.side], look(t), base); continue; }
+            cizim::Canvas c;
+            c.bring(m, map[o.side], *drawn, press);
+            c.over(base);
+        }
         side = o.side;
         change = o.change;
+        kind = -1;
     }
     Result r;
+    const int what = o.drawing ? 2 : o.placing ? 1 : 0;
+    bool again[kCats], on[kCats]{}; // which parts are made anew; the one being placed may lie there
+    if (o.drawing) canvas.bring(m, map[o.side], o.ops, press);
+    if (o.placing) {
+        const tuval::Look now = look(o.now);
+        cizim::around(m, o.now.at.p, std::hypot(now.w, now.h) * .7f + .03f, [&](uint32_t t) { on[m.t[t].cat] = true; });
+    }
+    for (int c = 0; c < kCats; ++c) again[c] = !o.quick || kind != what || (o.drawing ? canvas.changed[c].any() : on[c] || under[c]);
+    // A line touches a few rows of the picture: only those are made anew.
+    if (o.drawing) for (int c = 0; c < kCats; ++c) {
+        const int from = canvas.changed[c].from, to = std::min(canvas.changed[c].to, n);
+        if (!again[c] || !o.quick || kind != what || to - from > n * 3 / 4) continue;
+        const size_t first = size_t(from) * size_t(n), count = size_t(to - from) * size_t(n), all = size_t(n) * size_t(n);
+        tuval::Sheet rows;
+        if (!base[c].ink.empty()) rows.ink.assign(base[c].ink.begin() + ptrdiff_t(first), base[c].ink.begin() + ptrdiff_t(first + count));
+        if (!base[c].dye.empty()) rows.dye.assign(base[c].dye.begin() + ptrdiff_t(first), base[c].dye.begin() + ptrdiff_t(first + count));
+        canvas.over(c, rows, first, count);
+        deri::Paint& p = last[c];
+        std::vector<uint32_t> px;
+        tuval::colour(rows, px);
+        if (px.empty() && !p.px.empty()) px.assign(count, tuval::kInk);
+        if (!px.empty() && p.px.empty()) p.px.assign(all, tuval::kInk);
+        std::copy(px.begin(), px.end(), p.px.begin() + ptrdiff_t(px.empty() ? 0 : first));
+        if (rows.dye.empty() && !p.dye.empty()) rows.dye.assign(count, tuval::Dye{});
+        const uint32_t colour = tuval::colour_dye(rows, px, p.dye.empty() ? nullptr : &rim[c]);
+        if (!px.empty() && p.dye.empty()) p.dye.assign(all, rim[c] = colour);
+        std::copy(px.begin(), px.end(), p.dye.begin() + ptrdiff_t(px.empty() ? 0 : first));
+        static uint64_t made = 0;
+        p.n = n;
+        if (!p.px.empty() || !p.dye.empty()) p.id = (++made * 0x9E3779B97F4A7C15ull) | 2;
+        again[c] = false;
+    }
     tuval::Sheet sheet[kCats];
-    for (int c = 0; c < kCats; ++c) sheet[c] = base[c];
+    for (int c = 0; c < kCats; ++c) if (again[c]) sheet[c] = base[c];
     if (o.placing) {
         tuval::Look now = look(o.now);
         now.touch = &r.touch;
         r.lost = tuval::paint(m, map[o.side], now, sheet);
+        for (int c = 0; c < kCats; ++c) if (!again[c] && sheet[c].any()) { // it reaches farther than thought
+            Order whole = o;
+            whole.quick = false;
+            return work(whole);
+        }
     }
+    if (o.drawing) {
+        canvas.over(sheet, again);
+        std::fill(canvas.changed, canvas.changed + kCats, cizim::Canvas::Rows{0, 0});
+        r.upto = o.upto;
+        r.leaked = o.fine ? canvas.leaked : 0; // the draft may have a hole that is none
+    } else if (!canvas.made.empty()) canvas.clear(); // its pictures are large
     for (int c = 0; c < kCats; ++c) {
+        if (!again[c]) { r.paint[c] = last[c]; continue; }
         if (!sheet[c].any()) continue;
         tuval::colour(sheet[c], r.paint[c].px);
-        tuval::colour_dye(sheet[c], r.paint[c].dye);
+        rim[c] = tuval::colour_dye(sheet[c], r.paint[c].dye);
         r.paint[c].n = n;
         uint64_t h = 14695981039346656037ull;
         for (const auto* v : {&r.paint[c].px, &r.paint[c].dye}) { h = (h ^ v->size()) * 1099511628211ull; for (uint32_t p : *v) h = (h ^ p) * 1099511628211ull; }
         r.paint[c].id = h | 2; // 1: no ink
     }
+    for (int c = 0; c < kCats; ++c) { if (again[c]) last[c] = r.paint[c]; under[c] = on[c]; }
+    kind = what;
     r.ms = float(now_ms() - t0);
     return r;
 }
@@ -628,7 +766,12 @@ int g_order_side = 0;          // whose picture was ordered
 int64_t g_other_change = -1;   // the g_change it was painted from; -1: not painted
 void drop_order() { g_order = 0; g_ready = g_ready_other = false; g_other_change = -1; }
 bool g_fine = true;     // the last one ordered was at full size
+double g_since_order = 0;
 double g_still = 0;     // seconds since the tattoo last changed
+cizim::Ops drawing_now();
+void drawing_shown(const Result& r, bool on_skin);
+bool line_grows();
+uint32_t g_dabs = 0; // made since the start: tells which of them a picture of the skin has
 bool up_to_date() { return !g_dirty && !g_order && !g_ready && g_fine; }
 void refresh(double dt)
 {
@@ -641,15 +784,22 @@ void refresh(double dt)
         (mine ? g_ready : g_ready_other) = true;
         if (mine) g_paint_ms = g_next.ms;
         if (mine && g_mode == PLACE) g_lost = g_next.lost, g_touch = g_next.touch;
+        if (mine && g_mode == DRAW) drawing_shown(g_next, false);
     }
     // The next one is painted while the skin takes this one in.
     if (g_ready && (deri::settled(g_side) || (g_wait += dt) > 0.5) && deri::show(g_side, g_next.paint, g_designs[0].texture, g_mode != OFF)) {
         g_ready = false;
         g_wait = 0;
+        if (g_mode == DRAW) drawing_shown(g_next, true);
     }
     if (g_ready_other && deri::show(1 - g_side, g_next_other.paint, g_designs[0].texture, false, deri::g_other)) g_ready_other = false, g_next_other = {};
     // A picture at full size takes four times as long to make and to hand over: only once the tattoo stands still.
+    // While drawing it is always at full size, or everything would blur with every line: only the part of the body that is
+    // drawn on is made anew, a few times a second, and the script shows the line until then.
     g_still = g_dirty ? 0 : g_still + dt;
+    g_since_order += dt;
+    // Not while a line is being drawn: handing a picture over takes 10 ms and more, and the hand feels every one of them.
+    if (g_mode == DRAW && g_dirty && (g_since_order < 0.15 || line_grows())) return;
     const bool fine = g_mode != PLACE || (!g_dirty && g_still > 0.15);
     const bool mine = !g_ready && (g_dirty || (fine && !g_fine));
     const int other = 1 - g_side;
@@ -664,14 +814,14 @@ void refresh(double dt)
         try { std::thread(work_bench).detach(); } catch (...) { return; }
         g_bench.started = true;
     }
-    g_bench.order = {side, g_change[side], g_done[side], g_mode == PLACE, fine, g_new, {}};
-    for (const Tattoo& t : g_bench.order.done) if (g_designs[size_t(t.design)].mask || ready(t.design)) g_bench.order.ink[t.design] = {g_designs[size_t(t.design)].ratio, g_designs[size_t(t.design)].mask, g_designs[size_t(t.design)].inks};
+    g_bench.order = {side, g_change[side], g_done[side], g_mode == PLACE, fine, g_new, {}, g_mode == DRAW, g_mode == DRAW ? drawing_now() : cizim::Ops{}, g_dabs, g_mode == DRAW};
+    for (const Tattoo& t : g_bench.order.done) if (g_designs[size_t(t.design)].mask || ready(t.design)) g_bench.order.ink[t.design] = {g_designs[size_t(t.design)].ratio, g_designs[size_t(t.design)].mask, g_designs[size_t(t.design)].inks, g_designs[size_t(t.design)].drawn};
     regions_of(g_body[side]); // made here, the other thread only reads it
-    if (g_mode == PLACE) g_bench.order.ink[g_new.design] = {g_designs[size_t(g_new.design)].ratio, g_designs[size_t(g_new.design)].mask, g_designs[size_t(g_new.design)].inks};
+    if (g_mode == PLACE) g_bench.order.ink[g_new.design] = {g_designs[size_t(g_new.design)].ratio, g_designs[size_t(g_new.design)].mask, g_designs[size_t(g_new.design)].inks, nullptr};
     if (!++g_bench.asked) ++g_bench.asked;
     g_order = g_bench.asked;
     g_order_side = side;
-    if (mine) g_dirty = false, g_fine = fine;
+    if (mine) g_dirty = false, g_fine = fine, g_since_order = 0;
     else g_other_change = g_change[side];
     g_bench.cv.notify_one();
 }
@@ -712,7 +862,7 @@ void send_inks()
 struct View { V3 p, n, right, up; }; // the tattoo on the body in the ped's space; right and up: a step along the surface there
 View view_of(const Spot& s)
 {
-    const bool posed = poz::g_known.load(std::memory_order_acquire); // also while the pose starts over on other clothes
+    const bool posed = posed_now(); // also while the pose starts over on other clothes
     const V3 up = any_up(s.n), right = cross(up, s.n);
     const float e = 0.006f;
     View v;
@@ -730,15 +880,16 @@ void move_zoom(float dt)
 }
 // Which way the tattoo goes is told by the body alone, never by the camera: up is what looks up while the player stands
 // there, as a picture at angle 0 stands; right is the right of someone who looks at that skin.
-V3 up_at(const Spot& s) // on the skin at rest. Its length tells how clear it is
+V3 along_skin(const Spot& s, V3 u) // the way on the skin at rest that ends up along u where the body stands
 {
     const View v = view_of(s);
-    const V3 u = seen_up(v.n, g_frame.turn({0, 1, 0})), up = any_up(s.n);
+    const V3 up = any_up(s.n);
     // In the T the skin at the shoulder is pulled askew: the way on the skin at rest that ends up along u there.
     const float rr = dot(v.right, v.right), uu = dot(v.up, v.up), ru = dot(v.right, v.up), r = dot(v.right, u), t = dot(v.up, u), d = rr * uu - ru * ru;
     if (!(d > 1e-4f)) return {};
     return norm(cross(up, s.n) * ((r * uu - t * ru) / d) + up * ((t * rr - r * ru) / d)) * len(u);
 }
+V3 up_at(const Spot& s) { return along_skin(s, seen_up(view_of(s).n, g_frame.turn({0, 1, 0}))); } // on the skin at rest. Its length tells how clear it is
 bool g_dragged = false;                 // the mouse moved it a moment ago
 float g_rest = 0;
 V3 g_ahead;                             // up, carried along the skin while a key or the mouse keeps the tattoo moving
@@ -873,21 +1024,27 @@ bool g_auto = false;
 std::string settings_file() { return g_dir + "ayarlar.txt"; }
 void load_settings()
 {
-    int on = 0;
+    int on = 0, prices = 1;
     if (FILE* f = fopen(settings_file().c_str(), "rb")) {
         if (fscanf(f, "auto_camera %d", &on) != 1) on = 0;
+        if (fscanf(f, " prices %d", &prices) != 1) prices = 1; // written by a version before 0.3.10
         fclose(f);
     }
     g_auto = on == 1;
+    g_prices = prices != 0;
+}
+void store_settings()
+{
+    if (FILE* f = fopen(settings_file().c_str(), "wb")) {
+        fprintf(f, "auto_camera %d\nprices %d\n", int(g_auto), int(g_prices));
+        fclose(f);
+    } else logf("ayarlar.txt yazilamadi");
 }
 void change_auto()
 {
     g_auto = !g_auto;
     if (g_cam.free == g_auto) free_camera();
-    if (FILE* f = fopen(settings_file().c_str(), "wb")) {
-        fprintf(f, "auto_camera %d\n", int(g_auto));
-        fclose(f);
-    } else logf("ayarlar.txt yazilamadi");
+    store_settings();
 }
 void turn_camera(float dt, uint32_t held)
 {
@@ -902,6 +1059,15 @@ void turn_camera(float dt, uint32_t held)
         else if (held & tuslar::bit_of(VK_LSHIFT)) g_step.rot += wheel;
         else g_slide.wheel += wheel;
         if (g_cam.wait > 0) mx = my = 0; // the hand still moves from choosing the design, the camera is on its way
+    } else if (g_mode == DRAW) { // as in the panel, and the wheel brings the camera closer; with Shift it is for the brush
+        if (held & tuslar::bit_of(VK_LSHIFT)) g_point.wheel += wheel; else g_step.zoom += wheel * 3;
+        if (held & tuslar::bit_of(VK_MBUTTON)) g_slide.x += float(mx) * k, g_slide.y += float(my) * k, mx = my = 0;
+        else if (!right) g_point.x += float(mx) * k, g_point.y += float(my) * k, mx = my = 0;
+        const kol::State& p = kol::g_now; // the left stick leads the pointer, the triggers change the brush
+        const float push = std::sqrt(p.lx * p.lx + p.ly * p.ly), speed = 900 * push * dt * (held & tuslar::bit_of(VK_LSHIFT) ? .3f : 1.f);
+        g_point.x += p.lx * speed, g_point.y -= p.ly * speed;
+        g_point.wheel += (p.rt - p.lt) * dt * 9;
+        g_cam.free = true;
     } else if (right) g_step.zoom += wheel * 3;
     else g_point.x += float(mx) * k, g_point.y += float(my) * k, g_point.wheel += wheel, mx = my = 0;
     if (g_mode == PLACE) {
@@ -942,7 +1108,7 @@ void see_body()
 {
     static int side = -1;
     static bool posed = false, faced = false;
-    const bool now = poz::g_known.load(std::memory_order_acquire);
+    const bool now = posed_now();
     if (!g_cloud.empty() && side == g_side && posed == now && faced == g_faced) return;
     side = g_side, posed = now, faced = g_faced;
     g_cloud.clear();
@@ -1021,8 +1187,11 @@ void move_camera(float dt)
     g_cam.wait = std::max(0.f, g_cam.wait - dt);
     V3 look, from, up{0, 0, 1};
     const bool listed = g_mode == PANEL && g_look >= 0 && g_look < int(g_done[g_side].size());
-    const bool close = g_mode == PLACE || listed;
-    if (close) {
+    const bool draw = g_mode == DRAW, close = g_mode == PLACE || listed || draw;
+    if (draw) {
+        look = g_cam.focus;
+        from = look + g_frame.turn({0, -1, 0}) * g_cam.dist; // free: see below
+    } else if (close) {
         const View v = view_of(listed ? g_done[g_side][size_t(g_look)].at : g_new.at);
         // Up on the screen is carried along the skin and then turns slowly towards the world's up, so that it never flips.
         g_cam.cup = norm(carry(g_cam.cup, g_cam.n, v.n));
@@ -1071,10 +1240,10 @@ void move_camera(float dt)
     static std::string part;
     static int named_side = -1;
     if (g_mode == PLACE && (part.empty() || named_side != g_side || len(named.p - g_new.at.p) > 0.002f)) named = g_new.at, named_side = g_side, part = where_is(g_body[g_side], named);
-    char b[640];
-    snprintf(b, sizeof b, "{\"px\":%.5f,\"py\":%.5f,\"pz\":%.5f,\"fx\":%.6f,\"fy\":%.6f,\"fz\":%.6f,\"ux\":%.6f,\"uy\":%.6f,\"uz\":%.6f,\"size\":%.4f,\"ang\":%.1f,\"ink\":%.3f,\"bad\":%d,\"flip\":%d,\"wrap\":%d,\"wide\":%.2f,\"tall\":%.2f,\"free\":%d,\"auto\":%d,\"n\":%d,\"dist\":%.3f,\"hair\":%d,\"edit\":%d,\"part\":\"%s\"}",
+    char b[720];
+    snprintf(b, sizeof b, "{\"px\":%.5f,\"py\":%.5f,\"pz\":%.5f,\"fx\":%.6f,\"fy\":%.6f,\"fz\":%.6f,\"ux\":%.6f,\"uy\":%.6f,\"uz\":%.6f,\"size\":%.4f,\"ang\":%.1f,\"ink\":%.3f,\"bad\":%d,\"flip\":%d,\"wrap\":%d,\"wide\":%.2f,\"tall\":%.2f,\"free\":%d,\"auto\":%d,\"n\":%d,\"dist\":%.3f,\"hair\":%d,\"edit\":%d,\"part\":\"%s\",\"price\":%d,\"need\":%u}",
              g_cam.p.x, g_cam.p.y, g_cam.p.z, f.x, f.y, f.z, u.x, u.y, u.z, g_new.size, g_angle, g_new.opacity, g_mode == PLACE && g_lost > 0.35f, g_new.flip, g_new.wrap && limb_of(g_body[g_side], g_new.at) >= 0, g_new.wide + 0.001f, g_new.tall + 0.001f, int(g_cam.free), int(g_auto),
-             g_new.design, g_cam.dist, int(!giysi::g_hairless), int(g_edit.at >= 0), g_mode == PLACE ? part.c_str() : "");
+             g_new.design, g_cam.dist, int(!giysi::g_hairless), int(g_edit.at >= 0), g_mode == PLACE ? part.c_str() : "", price_now(), missing_now());
     emit("nosee_ink:cam", b);
     send_areas();
     send_inks();
@@ -1094,18 +1263,23 @@ void undo_edit() // the one being changed goes back as it was
     g_edit.at = -1;
     ++g_change[g_side];
 }
+bool mount_designs();
+yol::Why g_file = yol::GOOD;      // what came of the design file
 const char* no_design_file()
 {
     if (g_closed == 5) return "Your game's folder was not found: write it into nosee_ink/oyun.txt and restart the game";
     if (g_closed) return "Nosee Ink could not be made ready from your game: vise.log or ViceHook.log says why";
+    if (g_file == yol::MISSING) return "nosee_ink.ttpf is missing in the nosee_ink folder: install the mod again";
+    if (g_file == yol::DAMAGED) return "nosee_ink.ttpf is damaged: install the mod again";
     const char d = g_dir.empty() ? 0 : char(g_dir[0] & ~32); // LarpMoreBetter shows the game its own G: and T:, not the real drives
-    return d == 'G' || d == 'T' ? "The design file could not be loaded: move the launcher to another drive than G: or T:" : "The design file could not be loaded: run the setup again";
+    return d == 'G' || d == 'T' ? "The design file could not be loaded: move the launcher to another drive than G: or T:" : "The game could not open the design file: vise.log or ViceHook.log says what was tried";
 }
 void enter()
 {
     if (g_mode != OFF) return;
+    if (g_dead && !g_closed && mount_designs()) g_mounted = true, g_dead = false; // asked for: once more
     if (g_dead) return note(no_design_file());
-    const Ped p = player();
+    const Ped p = subject();
     if (g_side < 0 || !g_models || !g_mounted) return note("The game is still loading, try again shortly");
     if (!g_body[g_side].ready() || g_designs.empty()) return note("Mod files are missing");
     if (!fit_to_start(p)) return note("Not now: you must be on foot and free to move");
@@ -1134,10 +1308,60 @@ void enter()
     logf("dovme modu acildi (%s)", g_side ? "Lucia" : "Jason");
     note("");
 }
+// The other of the two takes the player's place in everything here: skin, clothes, pose and camera, see subject(). The change
+// itself is the one the game makes when the player switches characters, on_tick sees another body and another side. Asked
+// again by the script until the session is on.
+double g_partner_left = 0;      // seconds until the player is it again although nothing began or the clothes did not come back
+void enter_partner()
+{
+    if (g_mode != OFF) return;
+    if (g_dead) return note(no_design_file());
+    if (!g_kit.machine) return note("You need a tattoo machine first: it is under Supplies in a studio");
+    if (!partner()) return note("Your partner is not with you");
+    if (!g_on_partner) {
+        if (g_dress || giysi::g_job.on || g_work) return note("Clothes are changing, try again shortly");
+        if (!fit_to_start(player())) return note("Not now: you must be on foot and free to move");
+        g_on_partner = true;
+        g_tell = true;
+    }
+    g_partner_left = 10;
+    if (g_side >= 0 && g_side == 1 - player_side() && !g_dress) enter();
+}
+bool partner_done(double dt) // true: back to the player
+{
+    if (!g_on_partner) return false;
+    if (!partner() || !player()) return true;
+    if (g_mode != OFF) { g_partner_left = 15; return false; }
+    if ((g_partner_left -= dt) <= 0) return true;
+    return g_partner_left < 9 && !g_dress && !giysi::g_job.on && !g_work; // the script asks twice a second while it still wants it
+}
+// Undressed and left so: the game was closed, or the characters were switched meanwhile. They get their clothes back.
+bool partner_waits(double dt)
+{
+    static double wait = 0;
+    if (g_on_partner || g_mode != OFF || g_side < 0 || g_dress || g_work || giysi::g_job.on || giysi::g_worn[1 - g_side].empty()) return wait = 5, false;
+    if ((wait -= dt) > 0) return false;
+    wait = 30;
+    return partner() && quiet();
+}
+void buy(int n) // -1: the machine, else a bottle
+{
+    if (g_mode != PANEL || g_on_partner || n < -1 || n >= atolye::kBottles) return;
+    if (n < 0 && g_kit.machine) return note("You have a tattoo machine already");
+    if (n >= 0 && g_kit.ink[size_t(n)] >= atolye::kMostUses) return note("You have enough of this ink");
+    const atolye::Kit was = g_kit;
+    if (n < 0) g_kit.machine = true; else g_kit.ink[size_t(n)] = std::min(g_kit.ink[size_t(n)] + atolye::kUses, atolye::kMostUses);
+    if (!save_tattoos()) { g_kit = was; return note("It could not be saved, so it was not sold"); }
+    pay(n < 0 ? atolye::kMachinePrice : atolye::kBottlePrice, "supplies");
+    note(n < 0 ? "Tattoo machine bought" : (std::string(atolye::kNames[n]) + " ink bought").c_str());
+}
+void end_drawing();
+void go_drawing(const Tattoo* t);
 void leave()
 {
     if (g_mode == OFF) return;
     undo_edit();
+    if (g_mode == DRAW) end_drawing();
     g_mode = OFF;
     g_dirty = true;
     g_dress = true;
@@ -1153,6 +1377,7 @@ void show_list(uint32_t id) // another save was loaded
     leave();
     for (int s = 0; s < 2; ++s) g_done[s].clear(), giysi::g_erased[s].clear(), giysi::g_pages[s].clear(), ++g_change[s];
     g_unknown.clear();
+    g_kit = {};
     const bool own = id && read_list(list_file(id));
     if (!own) load_tattoos(), giysi::recall_erased(), giysi::recall_pages();
     logf("bu kaydin dovmeleri: liste %08x%s, Jason %zu, Lucia %zu, silinen %zu", id, own ? "" : id ? " YOK, ortak liste" : " (ortak)", g_done[0].size(), g_done[1].size(), giysi::g_erased[0].size() + giysi::g_erased[1].size());
@@ -1266,16 +1491,19 @@ void edit(int i, uint32_t change)
     if (g_mode != PANEL || change != g_change[g_side] || i < 0 || i >= int(g_done[g_side].size())) return;
     const Tattoo t = g_done[g_side][size_t(i)];
     if (!ready(t.design)) return note("The file of this design is missing");
+    if (g_designs[size_t(t.design)].drawn && !g_kit.machine) return note("You need a tattoo machine first: it is under Supplies");
     g_edit.at = i;
     g_edit.was = t;
     g_done[g_side].erase(g_done[g_side].begin() + i);
     ++g_change[g_side];
+    if (g_designs[size_t(t.design)].drawn) return go_drawing(&t);
     take_up(t, std::clamp(t.size * 5.6f, 0.6f, 1.6f));
 }
 void back() // another design may be tried in the same place
 {
-    if (g_mode != PLACE) return;
-    if (g_edit.at < 0) g_last[g_side].set = true, g_last[g_side].t = g_new;
+    if (g_mode != PLACE && g_mode != DRAW) return;
+    if (g_mode == DRAW) end_drawing();
+    else if (g_edit.at < 0) g_last[g_side].set = true, g_last[g_side].t = g_new;
     undo_edit();
     g_mode = PANEL;
     g_cam.dist = kWhole;
@@ -1289,8 +1517,15 @@ void confirm()
     if (g_touch && !(g_touch & ~g_new.hide)) return note("Switched off on every body area it is on");
     logf("dovme islendi: %s yer %.3f %.3f %.3f boy %.3f opaklik %.2f kayip %.2f", g_designs[size_t(g_new.design)].name.c_str(), g_new.at.p.x, g_new.at.p.y,
          g_new.at.p.z, g_new.size, g_new.opacity, g_lost);
+    const int sum = price_now();
+    if (const uint32_t none = missing_now()) {
+        std::string s;
+        for (int i = 0; i < atolye::kBottles; ++i) if (none >> i & 1) s += (s.empty() ? "" : ", ") + std::string(atolye::kNames[i]);
+        return note(("Out of ink: " + s + ". A studio has it under Supplies").c_str());
+    }
     std::vector<Tattoo>& d = g_done[g_side];
     const bool was = g_edit.at >= 0;
+    if (g_on_partner && !was) g_kit.use(need_of(g_new));
     d.insert(was ? d.begin() + std::min(g_edit.at, int(d.size())) : d.end(), g_new);
     g_edit.at = -1;
     if (!was) g_last[g_side].set = true, g_last[g_side].t = {}, g_last[g_side].t.at = g_new.at;
@@ -1300,12 +1535,13 @@ void confirm()
     g_cam.free = false;
     g_dirty = true;
     const bool ok = save_tattoos();
+    if (ok) pay(sum, "tattoo");
     note(!ok ? "Tattoo done, but it could not be saved" : was ? "Tattoo changed" : g_lists ? "Tattoo done, it is part of your next save" : "Tattoo done");
 }
 void hair()
 {
-    if (g_mode == OFF) return;
-    switch (giysi::change_hair(player(), g_side)) {
+    if (g_mode == OFF || g_work || g_side < 0) return;
+    switch (giysi::change_hair(subject(), g_side)) {
     case giysi::HAIR_OFF: return note("Hair hidden");
     case giysi::HAIR_ON: return note("Hair is back");
     case giysi::HAIR_NONE: return note("No hair to hide");
@@ -1322,7 +1558,7 @@ void look_at(int i)
 }
 void drop(int i, uint32_t change) // change: of the list the player was looking at
 {
-    if (g_mode == PLACE || g_side < 0 || change != g_change[g_side] || i < 0 || i >= int(g_done[g_side].size())) return;
+    if (g_mode == PLACE || g_mode == DRAW || g_side < 0 || change != g_change[g_side] || i < 0 || i >= int(g_done[g_side].size())) return;
     g_done[g_side].erase(g_done[g_side].begin() + i);
     g_look = -1;
     ++g_change[g_side];
@@ -1332,7 +1568,7 @@ void drop(int i, uint32_t change) // change: of the list the player was looking 
 void drop_game(uint32_t hash)
 {
     if (g_mode != PANEL) return;
-    switch (giysi::erase_one(player(), g_side, hash)) {
+    switch (giysi::erase_one(subject(), g_side, hash)) {
     case giysi::STARTED: g_fresh = 30; logf("oyun dovmesi silindi: %08x", hash); return note("In-game tattoo removed");
     case giysi::NOTHING: return note("You no longer have this tattoo");
     case giysi::NO_FILE: return note("The backup could not be written, nothing was removed");
@@ -1343,7 +1579,7 @@ void drop_game(uint32_t hash)
 void change_game_tattoos(Work w)
 {
     if (g_mode != OFF || g_side < 0) return;
-    const Ped p = player();
+    const Ped p = subject();
     if (g_work || g_dress || giysi::g_job.on) return note("Clothes are changing, try again shortly");
     if (!fit_to_start(p)) return note("Not now: you must be on foot and free to move");
     switch (w == ERASE ? giysi::erase_tattoos(p, g_side) : giysi::return_tattoos(p, g_side)) {
@@ -1364,7 +1600,7 @@ void check_game_tattoos(giysi::Step s, double dt)
     }
     if (s == giysi::DONE) { g_check = 1.0; return; }
     if (g_check <= 0 || (g_check -= dt) > 0) return;
-    const int left = giysi::after_change(player(), g_side, g_work == RETURN);
+    const int left = giysi::after_change(subject(), g_side, g_work == RETURN);
     if (left < 0) { g_check = 0.5; return; }
     logf("oyun dovmeleri: is %d, uzerinde kalan %d, yedekte %zu", int(g_work), left, giysi::g_erased[g_side].size());
     g_keep = 4;
@@ -1385,6 +1621,552 @@ double number(const std::string& j, const char* key, double none = 0)
     const double v = strtod(s, &e);
     return e == s || !std::isfinite(v) ? none : v;
 }
+// --- drawing on the skin ----------------------------------------------------------------------------------------
+// The script tells where the pointer is and which brush it has; here a line of sight goes from the camera through that
+// place to the skin as it stands, and what it meets there is remembered as a place on the body at rest.
+
+// The body as the camera sees it: rebuilt when either has moved.
+struct {
+    std::vector<V3> at;                 // each vertex in the ped's space
+    std::vector<V3> seen;               // on the screen: 1080ths of its height from the middle, right and down; metres away
+    std::vector<uint32_t> first, tri;   // the triangles over each square of the screen
+    V3 eye, f, up;
+    mercek::Lens lens;                  // what the picture above was made with
+    uint32_t pulls = 0;                 // and with which g_real.turn
+    int side = -1;
+    bool posed = false, faced = false;
+} g_sight;
+// What the game itself says about the picture on the screen, asked for while somebody draws: see measure().
+struct {
+    mercek::Lens lens;                  // not ok: our own idea of the camera has to do
+    std::vector<mercek::Pull> pulls;    // empty: the bones are where they should be
+    mercek::Grown grown;                // how much larger the game shows the body than the model is
+    uint32_t turn = 0;                  // counts the changes of these two
+    float width = 1920;                 // of the screen, in 1080ths of its height; the script knows it
+    float off[2]{}, left[2]{}, bone = 0, over = 0; // for the log: our idea against the game's, what is left with the lens (pixels, average and most); metres
+    size_t points = 0, bones = 0;
+} g_real;
+constexpr int kTile = 40, kWideTiles = 72, kHighTiles = 27; // squares of the screen
+struct World { uint64_t a = 0, b = 0; }; // a place as the game's natives pass it
+World pack(V3 v) { World w; float f[4] = {v.x, v.y, v.z, 0}; memcpy(&w, f, sizeof w); return w; }
+V3 unpack(const World& w) { float f[4]; memcpy(f, &w, sizeof w); return {f[0], f[1], f[2]}; }
+bool place(const Ped& p, V3 v, World& out) // from the ped's space into the world
+{
+    const World w = pack(v);
+    Call c(0x4F1ED7B7E7660CD7, {p.lo, p.hi, w.a, w.b});
+    if (!c.ok || c.c.return_count < 2) return false;
+    out = {c.c.returns[0], c.c.returns[1]};
+    const V3 o = unpack(out);
+    return std::isfinite(o.x + o.y + o.z);
+}
+bool shown(const World& w, float& x, float& y) // where the game has it on the screen
+{
+    alignas(16) float sx[4] = {-1}, sy[4] = {-1};
+    Call c(0x3374F13934AF2850, {w.a, w.b, reinterpret_cast<uint64_t>(sx), reinterpret_cast<uint64_t>(sy)}); // GET_SCREEN_COORD_FROM_WORLD_COORD
+    if (!c.yes() || !(sx[0] > 0 && sx[0] < 1 && sy[0] > 0 && sy[0] < 1)) return false;
+    x = (sx[0] - .5f) * g_real.width, y = (sy[0] - .5f) * 1080;
+    return true;
+}
+mercek::Lens our_lens()
+{
+    const V3 f = norm(g_cam.look - g_cam.p);
+    return mercek::wanted(g_cam.p, f, norm(flat(g_cam.up, f)), 1080 / kHigh);
+}
+// The line has to be under the pointer from every side. Our camera is only what we ask the game for, and the pose only what
+// we give it, so both are looked up: where the bones are, and where on the screen a few points around the skin are.
+void measure(const Ped& p)
+{
+    World o, ax[3];
+    const bool there = p && place(p, {}, o) && place(p, {1, 0, 0}, ax[0]) && place(p, {0, 1, 0}, ax[1]) && place(p, {0, 0, 1}, ax[2]);
+    const V3 at = unpack(o), x = unpack(ax[0]) - at, y = unpack(ax[1]) - at, z = unpack(ax[2]) - at;
+    if (!there || std::fabs(len(x) - 1) > .01f || std::fabs(len(y) - 1) > .01f || std::fabs(len(z) - 1) > .01f) { g_real.lens.ok = false, g_real.points = 0; return; }
+
+    std::vector<mercek::Pull> pulls;
+    float most = 0;
+    const uint32_t known = poz::g_rest_known.load(std::memory_order_acquire);
+    if (g_mode == DRAW && poz::g_on && !poz::g_failed) for (int i = 0; i < poz::kBones; ++i) {
+        if (!(known >> i & 1)) continue;
+        Call c(0xCB97E35A7D305AF1, {p.lo, p.hi, uint32_t(poz::g_bone[i])}); // GET_WORLD_POSITION_OF_ENTITY_BONE
+        if (!c.ok || c.c.return_count < 2) continue;
+        const V3 d = unpack({c.c.returns[0], c.c.returns[1]}) - at, rest = poz::g_at_rest[i], by = V3{dot(d, x), dot(d, y), dot(d, z)} - rest;
+        if (!std::isfinite(by.x + by.y + by.z)) continue;
+        pulls.push_back({rest, by});
+        most = std::max(most, len(by));
+    }
+    g_real.bones = pulls.size(), g_real.bone = most;
+    if (pulls.size() >= 6 && most < .2f) { // else it is not in this pose yet: what was found last stays
+        const mercek::Grown grown = mercek::grown(pulls);
+        float over = 0;
+        for (const mercek::Pull& q : pulls) over = std::max(over, len(q.by));
+        g_real.over = over;
+        if (over < .0006f) pulls.clear();
+        bool same = pulls.size() == g_real.pulls.size() && std::fabs(grown.by - g_real.grown.by) < .0002f && len(grown.go - g_real.grown.go) < .0002f;
+        for (size_t i = 0; same && i < pulls.size(); ++i) same = len(pulls[i].by - g_real.pulls[i].by) < .0005f;
+        if (!same) g_real.grown = grown, g_real.pulls = std::move(pulls), ++g_real.turn;
+    }
+
+    const mercek::Lens ours = our_lens();
+    const V3 f = norm(g_cam.look - g_cam.p), up = norm(flat(g_cam.up, f)), right = cross(f, up);
+    std::vector<mercek::Seen> seen;
+    for (float deep : {.75f, 1.f, 1.3f}) for (const auto& [a, b] : {std::pair{0.f, 0.f}, {-330.f, -260.f}, {330.f, -260.f}, {-330.f, 260.f}, {330.f, 260.f}}) {
+        const float gone = std::max(.12f, g_cam.dist) * deep, k = gone * kHigh / 1080;
+        mercek::Seen s;
+        World w;
+        s.p = g_cam.p + f * gone + right * (a * k) - up * (b * k);
+        if (place(p, s.p, w) && shown(w, s.x, s.y)) seen.push_back(s);
+    }
+    g_real.points = seen.size();
+    if (seen.size() < 9) { g_real.lens.ok = false; return; }
+    const auto off = mercek::miss(ours, seen);
+    g_real.off[0] = off[0], g_real.off[1] = off[1];
+    if (!g_real.lens.ok || mercek::miss(g_real.lens, seen)[0] > .5f) g_real.lens = mercek::fit(seen);
+    if (!g_real.lens.ok) return;
+    const auto left = mercek::miss(g_real.lens, seen);
+    g_real.left[0] = left[0], g_real.left[1] = left[1];
+    if (left[0] > 2 || left[1] > 5 || off[0] > 250) g_real.lens.ok = false; // that was no camera
+}
+struct Touch { V3 p, n, at; float away = 0, facing = 0; }; // on the body at rest; in the ped's space; from the camera; 1: straight on
+
+void see_skin()
+{
+    auto& g = g_sight;
+    const Mesh& m = g_body[g_side];
+    const bool posed = posed_now();
+    const V3 f = norm(g_cam.look - g_cam.p), up = norm(flat(g_cam.up, f));
+    const mercek::Lens lens = g_real.lens.ok ? g_real.lens : our_lens();
+    const bool same = g.side == g_side && g.posed == posed && g.faced == g_faced && g.pulls == g_real.turn && g.at.size() == m.p.size();
+    if (same && !memcmp(g.lens.m, lens.m, sizeof lens.m) && len(g.lens.mid - lens.mid) < 1e-6f && g.lens.span == lens.span) return;
+    if (!same) {
+        g.at.resize(m.p.size());
+        for (size_t i = 0; i < m.p.size(); ++i) g.at[i] = mercek::pulled(g_real.pulls, g_real.grown.at(poz::to_ped(g_frame, m.p[i], posed)));
+        g.pulls = g_real.turn, g.side = g_side, g.posed = posed, g.faced = g_faced;
+    }
+    g.lens = lens, g.eye = lens.eye, g.f = f, g.up = up;
+    g.seen.resize(g.at.size());
+    for (size_t i = 0; i < g.at.size(); ++i) g.seen[i] = lens.at(g.at[i]);
+    auto tiles = [&](const Tri& t, auto&& go) {
+        const V3 a = g.seen[t.v[0]], b = g.seen[t.v[1]], c = g.seen[t.v[2]];
+        if (std::min({a.z, b.z, c.z}) <= .02f) return;
+        const int x0 = std::max(0, int(std::floor(std::min({a.x, b.x, c.x}) / kTile)) + kWideTiles / 2), x1 = std::min(kWideTiles - 1, int(std::floor(std::max({a.x, b.x, c.x}) / kTile)) + kWideTiles / 2);
+        const int y0 = std::max(0, int(std::floor((std::min({a.y, b.y, c.y}) + 540) / kTile))), y1 = std::min(kHighTiles - 1, int(std::floor((std::max({a.y, b.y, c.y}) + 540) / kTile)));
+        for (int y = y0; y <= y1; ++y) for (int x = x0; x <= x1; ++x) go(size_t(y * kWideTiles + x));
+    };
+    g.first.assign(kWideTiles * kHighTiles + 1, 0);
+    for (const Tri& t : m.t) tiles(t, [&](size_t i) { ++g.first[i + 1]; });
+    for (size_t i = 1; i < g.first.size(); ++i) g.first[i] += g.first[i - 1];
+    g.tri.resize(g.first.back());
+    std::vector<uint32_t> next(g.first.begin(), g.first.end() - 1);
+    for (uint32_t i = 0; i < m.t.size(); ++i) tiles(m.t[i], [&](size_t k) { g.tri[next[k]++] = i; });
+}
+bool touch(float x, float y, Touch& out) // what the camera sees there, 1080ths from the middle of the screen
+{
+    see_skin();
+    const auto& g = g_sight;
+    const Mesh& m = g_body[g_side];
+    const int tx = int(std::floor(x / kTile)) + kWideTiles / 2, ty = int(std::floor((y + 540) / kTile));
+    if (tx < 0 || ty < 0 || tx >= kWideTiles || ty >= kHighTiles) return false;
+    float near_ = FLT_MAX;
+    V3 w;
+    const Tri* hit = nullptr;
+    for (uint32_t k = g.first[size_t(ty * kWideTiles + tx)]; k < g.first[size_t(ty * kWideTiles + tx) + 1]; ++k) {
+        const Tri& t = m.t[g.tri[k]];
+        const V3 a = g.seen[t.v[0]], b = g.seen[t.v[1]], c = g.seen[t.v[2]];
+        const float d = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+        if (std::fabs(d) < 1e-6f) continue;
+        float v = ((x - a.x) * (c.y - a.y) - (y - a.y) * (c.x - a.x)) / d, u = ((b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)) / d, o = 1 - u - v;
+        if (o < -1e-4f || v < -1e-4f || u < -1e-4f) continue;
+        o /= a.z, v /= b.z, u /= c.z; // what is far away is closer together on the screen
+        const float z = 1 / (o + v + u);
+        if (z >= near_) continue;
+        near_ = z, w = {o * z, v * z, u * z}, hit = &t;
+    }
+    if (!hit) return false;
+    const uint32_t (&v)[3] = hit->v;
+    out.p = m.p[v[0]] * w.x + m.p[v[1]] * w.y + m.p[v[2]] * w.z;
+    out.n = norm(m.n[v[0]] * w.x + m.n[v[1]] * w.y + m.n[v[2]] * w.z);
+    out.at = g.at[v[0]] * w.x + g.at[v[1]] * w.y + g.at[v[2]] * w.z;
+    out.away = near_;
+    const V3 rest = cross(m.p[v[1]] - m.p[v[0]], m.p[v[2]] - m.p[v[0]]), now = norm(cross(g.at[v[1]] - g.at[v[0]], g.at[v[2]] - g.at[v[0]]));
+    out.facing = dot(dot(rest, out.n) < 0 ? now * -1.f : now, norm(g.eye - out.at));
+    return true;
+}
+
+struct Wet { uint32_t dab; V3 at; float r; uint32_t colour; bool on; };
+struct {
+    cizim::Ops ops;                      // finished strokes
+    std::vector<cizim::Ops> undone;      // each what one undo took away
+    std::shared_ptr<cizim::Op> live;     // the one being drawn
+    bool skin = false;                   // the pointer is on the skin: the script goes ahead with the line
+    bool down = false, idle = false;     // the button is down; this press does nothing any more
+    float x = 0, y = 0, rest = 0;        // where the pointer was; how far it has to go until the next dab
+    uint32_t had = 0;                    // inks of a drawing that is being changed: they were used already
+    size_t dabs = 0;
+    std::deque<Wet> wet;                 // not on the skin yet
+    size_t sent = 0;                     // pieces of line the script has of them
+    bool gone_on = false;                // the last dab of this stroke lies just before the next one
+    uint32_t next = 0, picked = 0;       // the last dab of the picture that the skin is taking in
+    bool taking = false;
+    int part = -1;
+} g_art;
+
+constexpr size_t kWet = 36; // that many pieces of line the script draws, then the skin takes them in
+bool line_grows() { return g_art.live && g_art.live->kind == cizim::BRUSH && g_art.sent < kWet && g_art.wet.size() < 1500; }
+cizim::Ops drawing_now()
+{
+    cizim::Ops o = g_art.ops;
+    if (g_art.live) o.push_back(std::make_shared<cizim::Op>(*g_art.live)); // it still grows
+    return o;
+}
+uint32_t inks_of(const cizim::Op& o)
+{
+    if (o.kind == cizim::ERASE) return 0;
+    if (o.kind == cizim::STAMP) return o.s ? atolye::needs(o.s->inks, o.s->tint) : 0;
+    return 1u << (cizim::black(o.colour) ? int(atolye::BLACK) : int(atolye::bottle_of(boya::colour(o.colour))));
+}
+uint32_t inks_of(const cizim::Ops& all) { uint32_t n = 0; for (const auto& o : all) n |= inks_of(*o); return n; }
+std::string names_of(uint32_t inks)
+{
+    std::string s;
+    for (int i = 0; i < atolye::kBottles; ++i) if (inks >> i & 1) s += (s.empty() ? "" : ", ") + std::string(atolye::kNames[i]);
+    return s;
+}
+bool ink_there(uint32_t inks) // says so when it is not
+{
+    const uint32_t none = g_kit.missing(inks & ~g_art.had);
+    if (none) note(("Out of ink: " + names_of(none) + ". A studio has it under Supplies").c_str());
+    return !none;
+}
+void send_art()
+{
+    size_t n = g_art.live ? 1 : 0;
+    for (const auto& o : g_art.ops) n += !o->on;
+    emit("nosee_ink:art", "{\"n\":" + std::to_string(n) + ",\"back\":" + std::to_string(g_art.undone.size()) + ",\"c\":" + std::to_string(int(g_art.picked) - 1) + "}");
+    g_art.picked = 0;
+}
+void send_wet() // so that the line is under the pointer at once, however long the skin takes
+{
+    static std::string last;
+    std::string t;
+    size_t sent = 0;
+    if (!g_art.wet.empty()) {
+        see_skin();
+        struct Point { float x, y, r; uint32_t colour; bool on; }; // on: the line goes on from the one before
+        static std::vector<Point> all;
+        all.clear();
+        for (const Wet& w : g_art.wet) {
+            const V3 o = g_sight.lens.at(w.at);
+            if (o.z < .05f) continue;
+            Point p{o.x, o.y, w.r * g_real.grown.by * g_sight.lens.reach / o.z, w.colour, false};
+            if (!all.empty() && w.on) { const Point& b = all.back(); p.on = b.colour == p.colour && std::hypot(p.x - b.x, p.y - b.y) < std::max(2.5f, 1.3f * (p.r + b.r) / 2); }
+            all.push_back(p);
+        }
+        std::vector<std::string> lines;
+        auto put = [&](const Point& p) {
+            char b[80];
+            snprintf(b, sizeof b, "%.1f %.1f %.1f %u %d ", p.x, p.y, p.r, p.colour, int(p.on));
+            lines.push_back(b);
+            ++sent;
+        };
+        // The game draws few things in a frame: a straight piece of the line is sent as its two ends.
+        for (size_t i = 0; i < all.size();) {
+            put(all[i]);
+            size_t to = i + 1;
+            if (to == all.size() || !all[to].on) { i = to; continue; }
+            for (size_t k = to + 1; k < all.size() && k < i + 60 && all[k].on && std::fabs(all[k].r - all[i].r) < std::max(.6f, all[i].r * .12f); ++k) {
+                const float dx = all[k].x - all[i].x, dy = all[k].y - all[i].y, l = std::hypot(dx, dy);
+                bool straight = l > .1f;
+                for (size_t m = i + 1; straight && m < k; ++m) {
+                    const float x = all[m].x - all[i].x, y = all[m].y - all[i].y, along = (x * dx + y * dy) / l;
+                    straight = std::fabs(x * dy - y * dx) / l < .7f && along > -.5f && along < l + .5f;
+                }
+                if (!straight) break;
+                to = k;
+            }
+            i = to;
+        }
+        size_t from = lines.size(); // a message has room for so many: the newest
+        for (size_t n = 0; from && n + lines[from - 1].size() < 1200; --from) n += lines[from - 1].size();
+        for (; from < lines.size(); ++from) t += lines[from];
+    }
+    g_art.sent = sent;
+    const std::string all = "{\"t\":\"" + t + "\",\"on\":" + (g_art.skin && g_art.live ? "1" : "0") + "}";
+    if (all == last || (last.empty() && t.empty() && !g_art.live)) return;
+    last = all;
+    emit("nosee_ink:wet", all);
+}
+void drawing_shown(const Result& r, bool on_skin)
+{
+    if (on_skin) { g_art.next = r.upto, g_art.taking = true; return; }
+    if (!r.leaked || g_art.ops.empty() || g_art.ops.back()->id != r.leaked) return;
+    g_art.ops.pop_back();
+    --g_art.dabs;
+    g_dirty = true;
+    note("That area is not closed: draw a line all round it first");
+    send_art();
+}
+void face_body() // the camera as it was at the start
+{
+    g_cam.focus = {0, 0, .22f};
+    g_cam.dist = 1.7f;
+    g_cam.free = true;
+    aim(g_frame.turn({0, -1, 0}) + V3{0, 0, .05f});
+    g_art.part = -1;
+}
+void draw_part(int by)
+{
+    if (!by) return;
+    const std::vector<Spot>& all = parts_of(g_body[g_side]);
+    for (int k = 0; k < kPartCount; ++k) {
+        g_art.part = g_art.part < 0 ? by > 0 ? 0 : kPartCount - 1 : (g_art.part + (by > 0 ? 1 : kPartCount - 1)) % kPartCount;
+        const Spot& s = all[size_t(g_art.part)];
+        if (len(s.up) < .5f) continue;
+        const View v = view_of(s);
+        g_cam.focus = v.p;
+        g_cam.dist = .75f;
+        aim(best_view(v, g_cam.dist, .15f, {}));
+        return note(kParts[g_art.part].name);
+    }
+}
+void end_drawing()
+{
+    g_art = {};
+    send_wet();
+}
+void go_drawing(const Tattoo* t) // t: a finished one, to go on with
+{
+    g_art = {};
+    if (t) {
+        g_art.ops = *g_designs[size_t(t->design)].drawn;
+        g_art.dabs = cizim::dabs(g_art.ops);
+        g_art.had = inks_of(g_art.ops);
+    }
+    g_mode = DRAW;
+    drop_order();
+    g_look = -1;
+    g_step = {};
+    g_slide = {};
+    face_body();
+    if (t) {
+        const View v = view_of(t->at);
+        g_cam.focus = v.p;
+        g_cam.dist = std::clamp(t->size * 4, .5f, 1.7f);
+        aim(best_view(v, g_cam.dist, t->size, {}));
+    }
+    g_dirty = true;
+    note("");
+    send_art();
+}
+void start_drawing()
+{
+    if (g_mode != PANEL) return;
+    if (!g_kit.machine) return note("You need a tattoo machine first: it is under Supplies");
+    go_drawing(nullptr);
+}
+void move_draw(float dt)
+{
+    const V3 f = norm(g_cam.look - g_cam.p), up = norm(flat(g_cam.up, f)), right = cross(f, up);
+    g_cam.yaw = std::remainder(g_cam.yaw + g_in.rot * 1.8f * dt + g_step.rot * .7853982f, 6.2831853f);
+    const float px = kHigh * g_cam.dist / 1080; // the skin goes with the mouse
+    const V3 go = right * (g_in.x * .6f * g_cam.dist * dt + g_step.x * .05f * g_cam.dist - g_slide.x * px) + up * (g_in.y * .6f * g_cam.dist * dt + g_step.y * .05f * g_cam.dist + g_slide.y * px);
+    g_cam.focus = g_cam.focus + go;
+    g_cam.focus = {std::clamp(g_cam.focus.x, -.95f, .95f), std::clamp(g_cam.focus.y, -.95f, .95f), std::clamp(g_cam.focus.z, -1.05f, .85f)};
+    g_step = {0, 0, 0, 0, g_step.zoom};
+    g_slide = {};
+    if (g_art.taking && deri::settled(g_side)) {
+        g_art.taking = false;
+        while (!g_art.wet.empty() && int32_t(g_art.wet.front().dab - g_art.next) <= 0) g_art.wet.pop_front();
+    }
+    send_wet();
+}
+
+void lift() // the stroke is finished
+{
+    g_art.down = g_art.idle = false;
+    if (!g_art.live) return;
+    if (Touch t; touch(g_art.x, g_art.y, t)) { // for the log: where the game shows the end of the line
+        World w;
+        float x = 0, y = 0;
+        if (place(subject(), t.at, w) && shown(w, x, y)) logf("cizgi sonu: imlec %.1f %.1f, oyunda %.1f %.1f, uzaklik %.2f", g_art.x, g_art.y, x, y, t.away);
+    }
+    if (!g_art.live->d.empty()) g_art.ops.push_back(std::move(g_art.live));
+    g_art.live = nullptr;
+    send_art();
+}
+void put_dab(const Touch& t, float r, V3 at)
+{
+    cizim::Op& o = *g_art.live;
+    o.d.push_back(cizim::dab(t.p, t.n, r));
+    ++g_art.dabs;
+    ++g_dabs;
+    if (o.kind == cizim::BRUSH) g_art.wet.push_back({g_dabs, at, r, o.colour, g_art.gone_on && o.shape != cizim::SPRAY});
+    g_art.gone_on = true;
+    g_dirty = true;
+}
+void pen(const std::string& j)
+{
+    if (g_mode != DRAW) return;
+    if (number(j, "on") == 0) return lift();
+    auto num = [&](const char* k, double lo, double hi, double none) { return float(std::clamp(number(j, k, none), lo, hi)); };
+    const float x = num("x", -1400, 1400, 0), y = num("y", -540, 540, 0), px = num("r", .3, 200, 3), gap = num("gap", .02, 3, .25);
+    const int tool = int(number(j, "tool"));
+    const uint32_t colour = uint32_t(num("c", 0, 0xFFFFFF, 0));
+    const bool first = !g_art.down;
+    auto radius = [&](const Touch& t) { return px * t.away / g_sight.lens.reach / g_real.grown.by; };
+    if (first) {
+        g_art.down = true, g_art.idle = false, g_art.gone_on = false, g_art.rest = 0, g_art.x = x, g_art.y = y;
+        Touch t;
+        const bool skin = touch(x, y, t);
+        if (tool == 3) { // the ink there: that of the newest stroke over it
+            g_art.idle = true;
+            if (!skin) return;
+            for (size_t i = g_art.ops.size(); i--;) {
+                const cizim::Op& o = *g_art.ops[i];
+                if (o.kind != cizim::BRUSH && o.kind != cizim::FILL) continue;
+                for (const cizim::Dab& d : o.d) if (len(d.at() - t.p) < (o.kind == cizim::FILL ? .02f : d.radius() + .001f)) { g_art.picked = o.colour + 1; return send_art(); }
+            }
+            return note("There is no ink of this drawing");
+        }
+        if (g_art.dabs >= cizim::kMostDabs) { g_art.idle = true; return note("This drawing is full: save it and start another one"); }
+        auto o = std::make_shared<cizim::Op>();
+        o->id = cizim::next_id();
+        o->kind = tool == 2 ? cizim::ERASE : tool == 4 ? cizim::STAMP : tool == 5 ? cizim::FILL : cizim::BRUSH;
+        o->shape = cizim::Shape(int(num("shape", 0, cizim::kShapes - 1, 0)));
+        o->alpha = num("a", .02, 1, 1);
+        o->colour = colour;
+        if (tool == 4) {
+            const int d = int(number(j, "n", -1));
+            g_art.idle = true;
+            if (!skin || d < 0 || d >= int(g_designs.size()) || g_designs[size_t(d)].drawn) return;
+            if (!ready(d)) return note("The file of this design is missing");
+            auto s = std::make_shared<cizim::Stencil>();
+            const Design& of = g_designs[size_t(d)];
+            s->name = of.name, s->ratio = of.ratio, s->mask = of.mask, s->inks = of.inks;
+            s->at = {t.p, t.n, any_up(t.n)};
+            const View v = view_of(s->at); // its up is up on the screen
+            if (const V3 u = along_skin(s->at, flat(norm(flat(g_cam.up, norm(g_cam.look - g_cam.p))), v.n)); len(u) > .02f) s->at.up = norm(u);
+            s->at.up = norm(flat(turn(s->at.up, t.n, -num("rot", -360, 360, 0) / 57.29578f), t.n));
+            s->size = std::clamp(2 * radius(t), .02f, .55f);
+            if (number(j, "own") != 0) for (size_t i = 0; i < of.inks.size() && i < size_t(boya::kMost); ++i) s->tint[i] = boya::kSet | colour;
+            o->s = s;
+            o->d.push_back(cizim::dab(t.p, t.n, .001f));
+        } else if (tool == 5) {
+            g_art.idle = true;
+            if (!skin) return;
+            o->d.push_back(cizim::dab(t.p, t.n, .001f));
+        }
+        if (!ink_there(inks_of(*o))) { g_art.idle = true; return; }
+        g_art.undone.clear();
+        g_art.live = std::move(o);
+        if (tool == 4 || tool == 5) {
+            ++g_art.dabs, ++g_dabs;
+            g_dirty = true;
+            g_art.ops.push_back(std::move(g_art.live));
+            g_art.live = nullptr;
+        }
+        send_art();
+    }
+    if (g_art.idle || !g_art.live) return;
+    const bool spray = g_art.live->kind == cizim::BRUSH && g_art.live->shape == cizim::SPRAY;
+    const float step = std::max(spray ? 2.f : .6f, 2 * px * gap), way = std::hypot(x - g_art.x, y - g_art.y);
+    auto here = [&](float at) {
+        const float k = way > 0 ? at / way : 0, cx = g_art.x + (x - g_art.x) * k, cy = g_art.y + (y - g_art.y) * k;
+        Touch t;
+        if (!spray) { // skin that turns away from the camera is not drawn on
+            if (g_art.skin = touch(cx, cy, t) && t.facing > .12f; g_art.skin) put_dab(t, radius(t), t.at);
+            else g_art.gone_on = false;
+            return;
+        }
+        static uint32_t seed = 2463534242u;
+        auto chance = [] { seed ^= seed << 13, seed ^= seed >> 17, seed ^= seed << 5; return float(seed >> 8) / 16777216.f; };
+        for (int i = 0; i < 4; ++i) {
+            const float w = 6.2831853f * chance(), d = px * std::sqrt(chance());
+            if (touch(cx + d * std::cos(w), cy + d * std::sin(w), t) && t.facing > .12f) put_dab(t, std::max(.0005f, radius(t) * (.05f + .07f * chance())), t.at);
+        }
+    };
+    int left = 500; // a jump over the whole screen in one frame
+    if (first) here(0), g_art.rest = step;
+    else {
+        float at = g_art.rest;
+        for (; at <= way && left--; at += step) here(at);
+        g_art.rest = std::max(0.f, at - way);
+    }
+    g_art.x = x, g_art.y = y;
+    if (g_art.dabs >= cizim::kMostDabs) { lift(); g_art.down = g_art.idle = true; return note("This drawing is full: save it and start another one"); }
+    if (g_art.live->d.size() >= cizim::kLong) { // copied for every picture: in pieces, only the last one is
+        auto o = std::make_shared<cizim::Op>(*g_art.live);
+        g_art.ops.push_back(std::move(g_art.live));
+        o->id = cizim::next_id(), o->on = true;
+        o->d.clear();
+        g_art.live = std::move(o);
+    }
+}
+void undo_stroke()
+{
+    if (g_mode != DRAW || g_art.down || g_art.ops.empty()) return;
+    cizim::Ops away;
+    for (bool more = true; more && !g_art.ops.empty(); g_art.ops.pop_back()) more = g_art.ops.back()->on, away.insert(away.begin(), g_art.ops.back());
+    g_art.dabs -= cizim::dabs(away);
+    g_art.undone.push_back(std::move(away));
+    g_art.wet.clear();
+    g_dirty = true;
+    send_art();
+}
+void redo_stroke()
+{
+    if (g_mode != DRAW || g_art.down || g_art.undone.empty()) return;
+    g_art.dabs += cizim::dabs(g_art.undone.back());
+    for (auto& o : g_art.undone.back()) g_art.ops.push_back(std::move(o));
+    g_art.undone.pop_back();
+    g_dirty = true;
+    send_art();
+}
+void save_drawing() // it becomes a tattoo like any other: in the list, in the save, with a name of its own
+{
+    if (g_mode != DRAW) return;
+    lift();
+    if (!cizim::any(g_art.ops)) return note("There is nothing drawn yet");
+    const uint32_t need = inks_of(g_art.ops) & ~g_art.had;
+    if (!ink_there(need)) return;
+    const std::vector<uint8_t> b = cizim::pack(g_art.ops);
+    const std::string name = cizim::name_of(b);
+    int d = design_named(name.c_str());
+    if (d < 0) {
+        CreateDirectoryA((g_dir + "cizimler").c_str(), nullptr);
+        const std::string path = drawing_file(name), tmp = path + ".yeni";
+        std::ofstream f(tmp, std::ios::binary);
+        f.write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size()));
+        f.close();
+        if (!f || !MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) { DeleteFileA(tmp.c_str()); return note("The drawing could not be saved"); }
+        d = design_of_drawing(name, std::make_shared<cizim::Ops>(g_art.ops));
+    }
+    // Its middle and its size, for the list and the camera
+    V3 mid, out;
+    size_t n = 0;
+    for (const auto& o : g_art.ops) if (o->kind != cizim::ERASE) for (const cizim::Dab& k : o->d) mid = mid + k.at(), out = out + k.out(), ++n;
+    mid = mid * (1 / float(n));
+    Tattoo t;
+    t.design = d, t.opacity = 1, t.size = .03f;
+    const cizim::Dab* nearest_one = nullptr;
+    for (const auto& o : g_art.ops) if (o->kind != cizim::ERASE) for (const cizim::Dab& k : o->d) {
+        t.size = std::max(t.size, 2 * (len(k.at() - mid) + (o->s ? o->s->size / 2 : k.radius())));
+        if (!nearest_one || len(k.at() - mid) < len(nearest_one->at() - mid)) nearest_one = &k;
+    }
+    t.size = std::clamp(t.size, .03f, .7f);
+    if (!(len(out) > .3f * float(n) && place(g_body[g_side], mid, norm(out), any_up(norm(out)), t.at)) && !place(g_body[g_side], nearest_one->at(), nearest_one->out(), any_up(nearest_one->out()), t.at)) return note("The drawing could not be saved");
+    std::vector<Tattoo>& all = g_done[g_side];
+    const bool was = g_edit.at >= 0;
+    g_kit.use(need);
+    all.insert(was ? all.begin() + std::min(g_edit.at, int(all.size())) : all.end(), t);
+    g_edit.at = -1;
+    ++g_change[g_side];
+    logf("cizim islendi: %s, %zu cizgi, %zu nokta, %.0f cm", name.c_str(), g_art.ops.size(), g_art.dabs, t.size * 100);
+    end_drawing();
+    g_mode = PANEL;
+    g_cam.dist = kWhole;
+    g_cam.free = false;
+    g_dirty = true;
+    note(!save_tattoos() ? "Tattoo done, but it could not be saved" : was ? "Tattoo changed" : g_lists ? "Tattoo done, it is part of your next save" : "Tattoo done");
+}
 void VISE_CALL on_cmd(void*, vise_str_view_t, vise_str_view_t data)
 {
     const std::string j(data.data ? data.data : "", data.data ? data.len : 0);
@@ -1395,20 +2177,28 @@ void VISE_CALL on_cmd(void*, vise_str_view_t, vise_str_view_t data)
         g_in = {axis("x"), axis("y"), axis("rot"), axis("grow"), axis("zoom"), axis("fade"), axis("wide"), axis("tall"), number(j, "fast") != 0};
         g_pull = {axis("pwide"), axis("ptall")};
         g_menu = number(j, "menu") != 0;
-        if (const double w = number(j, "panel", -1); w >= 0 && w < 1500) g_panel = float(w);
+        if (const double w = number(j, "scr", 0); w > 1000 && w < 6000) g_real.width = float(w);
+        if (const double w = number(j, "panel", -9999); w > -1500 && w < 1500) g_panel = float(w); // below 0: it is on the right
         auto steps = [&](const char* k, float& to) { to = std::clamp(to + float(std::clamp(number(j, k), -5.0, 5.0)), -20.f, 20.f); };
         steps("sx", g_step.x); steps("sy", g_step.y); steps("srot", g_step.rot); steps("sgrow", g_step.grow); steps("szoom", g_step.zoom); steps("sfade", g_step.fade); steps("swide", g_step.wide); steps("stall", g_step.tall);
     } else if (act("hello")) g_tell = g_hello = true, send_designs(), send_user();
-    else if (act("enter")) enter();
+    else if (act("enter")) { if (number(j, "partner") != 0) enter_partner(); else if (!g_on_partner) enter(); }
+    else if (act("prices")) g_prices = number(j, "on") != 0, store_settings(), g_tell = true;
+    else if (act("buy")) buy(int(number(j, "n", -2)));
+    else if (act("draw")) start_drawing();
+    else if (act("pen")) pen(j);
+    else if (act("art_undo")) undo_stroke();
+    else if (act("art_redo")) redo_stroke();
+    else if (act("art_save")) save_drawing();
     else if (act("desk")) tuslar::g_desk.left = 0.6; // the script says so again as long as the player is there
     else if (act("exit")) leave();
     else if (act("pick")) pick(int(number(j, "n", -1)));
     else if (act("ok")) confirm();
     else if (act("folder")) kullanici::show_folder();
-    else if (act("view")) { if (g_mode == PLACE) change_auto(); else if (g_cam.free) free_camera(); }
+    else if (act("view")) { if (g_mode == DRAW) face_body(); else if (g_mode == PLACE) change_auto(); else if (g_cam.free) free_camera(); }
     else if (act("near")) { if (g_mode == PANEL && g_look < 0) g_cam.dist = g_cam.dist > 2 ? 1.5f : kWhole; }
     else if (act("swap")) swap_design(int(number(j, "n", -1)));
-    else if (act("part")) next_part(int(number(j, "d")));
+    else if (act("part")) { if (g_mode == DRAW) draw_part(int(number(j, "d"))); else next_part(int(number(j, "d"))); }
     else if (act("edit")) edit(int(number(j, "n", -1)), uint32_t(number(j, "v")));
     else if (act("hair")) hair();
     else if (act("look")) look_at(int(number(j, "n", -1)));
@@ -1432,7 +2222,7 @@ void VISE_CALL on_cmd(void*, vise_str_view_t, vise_str_view_t data)
         note(g_new.wrap && limb_of(g_body[g_side], g_new.at) < 0 ? "Wrap works on arms and legs" : "");
     }
     else if (act("back")) back();
-    else if ((act("undo") || act("clear")) && g_mode != PLACE && g_side >= 0 && !g_done[g_side].empty()) {
+    else if ((act("undo") || act("clear")) && g_mode != PLACE && g_mode != DRAW && g_side >= 0 && !g_done[g_side].empty()) {
         if (act("clear")) g_done[g_side].clear(); else g_done[g_side].pop_back();
         ++g_change[g_side];
         g_dirty = true;
@@ -1455,6 +2245,9 @@ void redress(double dt)
         g_retry = 2;
         if (g_mode != OFF && !giysi::g_other.empty()) {
             giysi::g_hairless = !giysi::g_hairless;
+            giysi::g_bare[g_side] = giysi::g_other;
+            giysi::g_other.clear();
+            giysi::store();
             note("The game did not change the hair");
         } else if (g_mode != OFF) logf("soyunma tamamlanmadi, giyinik devam");
     }
@@ -1462,7 +2255,7 @@ void redress(double dt)
     g_retry = 2;
     if (giysi::g_worn[g_side].empty()) { g_dress = false; return; }
     giysi::Outfit now;
-    const Ped p = player();
+    const Ped p = subject();
     if (!p || !quiet() || !giysi::worn_by(p, now)) return;
     if (giysi::undressed_still(now, g_side)) giysi::put_on(p, giysi::g_worn[g_side], true);
     else { // something else was put on meanwhile (another save, a mission): leave that alone
@@ -1480,7 +2273,7 @@ void keep_erased(double dt)
     g_fresh -= dt;
     if ((g_keep -= dt) > 0) return;
     g_keep = 4;
-    const Ped p = player();
+    const Ped p = subject();
     if (giysi::g_erased[g_side].empty() || !quiet()) return;
     if (g_fresh <= 0) {
         if (giysi::forget_new_ones(p, g_side)) g_fresh = 60, g_keep = 0;
@@ -1494,6 +2287,13 @@ bool mount(const char* path)
 {
     __try { return game<uint8_t (*)(const char*)>(S_LOAD)(path) != 0; }
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool mount_designs()
+{
+    std::string told;
+    g_file = yol::hand_over(yol::wide(g_dir + "nosee_ink.ttpf"), &mount, told);
+    logf("tasarim dokulari: %s (%s)", g_file == yol::GOOD ? "yuklendi" : "YUKLENEMEDI", told.c_str());
+    return g_file == yol::GOOD;
 }
 // The studios are models of our own in the place of models the game does not use. When VISE did not take them, the game's
 // own ones would stand there as white blocks, one of them sixty metres long: the script must know. VISE names every file it
@@ -1541,16 +2341,20 @@ void VISE_CALL on_tick(void*, double dt)
     dt = std::clamp(dt, 0.0, 0.25);
     send_queued();
     take_user();
-    const Ped p = player();
-    const int side = p ? player_side() : -1;
+    // Changed here and nowhere else, so that everything below sees one of them in the whole tick.
+    static bool on_partner = false;
+    if (partner_done(dt)) g_on_partner = false, g_tell = true;
+    else if (partner_waits(dt)) g_on_partner = true, g_partner_left = 15;
+    const bool swapped = std::exchange(on_partner, g_on_partner) != g_on_partner;
+    const Ped p = subject();
+    const int me = p ? player_side() : -1, side = me < 0 ? -1 : g_on_partner ? 1 - me : me;
     if (!g_models) g_models = deri::read_models();
     // A few times with a pause and then never again: asked in every frame, a file that is not there makes the whole game slow.
     static int tries = 0;
     static double wait = 0;
     if (g_models && !g_mounted && !g_dead && (wait -= dt) <= 0) {
-        g_mounted = mount((g_dir + "nosee_ink.ttpf").c_str());
+        g_mounted = mount_designs();
         wait = 2;
-        logf("tasarim dokulari: %s", g_mounted ? "yuklendi" : "YUKLENEMEDI");
         if (!g_mounted && ++tries >= 4) g_dead = true, note(no_design_file());
     }
     if (g_hello && p) {
@@ -1575,7 +2379,7 @@ void VISE_CALL on_tick(void*, double dt)
     // again and paint anew. Without this the tattoos are gone until the game is started again.
     const bool other = e && body && !(p == body);
     if (e) body = p;
-    if (other && g_mounted) g_mounted = false, tries = 0, wait = 1;
+    if (other && g_mounted && !swapped) g_mounted = false, tries = 0, wait = 1;
     if (!e || !(p == last)) g_fresh = 60, g_keep = 3; // another body: perhaps a save was loaded
     last = p;
     if (e) follow_save(dt, side != g_side || other);
@@ -1600,11 +2404,13 @@ void VISE_CALL on_tick(void*, double dt)
     if (g_mode != OFF) {
         g_since_input += dt;
         // The script went silent, the player died, a cutscene began: never leave the player standing there.
-        if (g_since_input > 1.5 || Call(0x18AFB44582A4E077, {p.lo, p.hi}).yes() || Call(0x5729033625EDA6F2).yes() || Call(0xAD6886E212DF34E0).yes()) leave();
+        const Ped self = player();
+        if (g_since_input > 1.5 || Call(0x18AFB44582A4E077, {p.lo, p.hi}).yes() || (g_on_partner && Call(0x18AFB44582A4E077, {self.lo, self.hi}).yes()) || Call(0x5729033625EDA6F2).yes() || Call(0xAD6886E212DF34E0).yes()) leave();
     }
     redress(dt);
     keep_erased(dt);
-    tuslar::g_placing = g_mode == PLACE;
+    tuslar::g_placing = g_mode == PLACE || g_mode == DRAW;
+    poz::g_rest.store(g_mode == DRAW, std::memory_order_release);
     const tuslar::Now keys = tuslar::tick(g_mode != OFF && !g_menu && g_since_input < 0.5, dt);
     fare::tick(g_mode != OFF, !g_menu && g_since_input < 0.5, g_self);
     if (g_mode != OFF) {
@@ -1629,6 +2435,8 @@ void VISE_CALL on_tick(void*, double dt)
         }
         if (g_since_input > 0.2) g_in = {}, g_step = {};
         if (g_mode == PLACE) move_new(float(dt));
+        if (g_mode == DRAW) measure(p), move_draw(float(dt));
+        else if (g_real.lens.ok || !g_real.pulls.empty() || g_real.grown.by != 1) g_real.lens.ok = false, g_real.pulls.clear(), g_real.grown = {}, ++g_real.turn;
         move_zoom(float(dt));
         move_camera(float(dt));
         if ((g_log_in -= dt) < 0) {
@@ -1636,6 +2444,7 @@ void VISE_CALL on_tick(void*, double dt)
             deri::describe();
             logf("durum: poz %u%s, liste %u, pisirme %u (son %u us), bekleyen %u, yer yok %u, hata %u, boyama %.0f ms, doku %u-%u (%u us), pisirmeye verilen %u, kucultme %d", poz::g_runs.load(), poz::g_failed.load() ? " BOZUK" : "",
                  deri::g_lists.load(), deri::g_bakes.load(), deri::g_bake_us.load(), deri::g_pending.load(), deri::g_full, deri::g_faults.load(), g_paint_ms, deri::g_made, deri::g_freed, deri::g_make_us.load(), deri::g_given.load(), deri::Full::seen.load());
+            if (g_mode == DRAW) logf("olcum: nokta %zu, bizim kamera farki %.1f en cok %.1f px, olcunce %.2f en cok %.2f px (%s), kemik %zu fark %.1f mm, boy %.4f kat, kalan %.2f mm, ekran %.0f, 1 m %.1f px (bizim %.1f)", g_real.points, g_real.off[0], g_real.off[1], g_real.left[0], g_real.left[1], g_real.lens.ok ? "kullaniliyor" : "KULLANILMIYOR", g_real.bones, g_real.bone * 1000, g_real.grown.by, g_real.over * 1000, g_real.width, g_real.lens.reach, 1080 / kHigh);
             if (g_cam.free) logf("kamera oyuncuda: donus %.2f %.2f, uzaklik %.2f, fare iletisi %u/%u, tekerlek %u", g_mouse[0], g_mouse[1], g_cam.dist, fare::g_moves.load(), fare::g_seen.load(), fare::g_notches.load());
             if (g_mode == PLACE) logf("yerlestirme: %s yer %.3f %.3f %.3f boy %.2f en %.2f uzunluk %.2f sar %d aci %.0f opaklik %.2f kayip %.2f", g_designs[size_t(g_new.design)].name.c_str(), g_new.at.p.x, g_new.at.p.y, g_new.at.p.z, g_new.size, g_new.wide, g_new.tall, g_new.wrap, g_angle, g_new.opacity, g_lost);
         }
@@ -1647,13 +2456,14 @@ void VISE_CALL on_tick(void*, double dt)
 
 bool find_dir()
 {
-    char b[MAX_PATH];
+    wchar_t b[1024];
     HMODULE self = nullptr; // pinned: the game may still hold our presets when VISE lets go of the plugin
     if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, reinterpret_cast<LPCSTR>(&find_dir), &self)) return false;
     g_self = self;
-    const DWORD n = GetModuleFileNameA(self, b, MAX_PATH);
-    if (!n || n >= MAX_PATH) return false;
-    std::string up(b, n);
+    const DWORD n = GetModuleFileNameW(self, b, 1024);
+    if (!n || n >= 1024) return false;
+    std::string up = yol::ansi(std::wstring(b, n));
+    if (up.size() >= MAX_PATH) up = yol::narrow(yol::brief(std::wstring(b, n)), CP_ACP);
     for (int i = 0; i < 2; ++i) { // VISE keeps plugins in a folder of their own, ViceHook beside everything else
         const size_t s = up.find_last_of("\\/");
         if (s == std::string::npos) return false;

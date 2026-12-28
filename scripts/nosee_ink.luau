@@ -1,17 +1,18 @@
--- Nosee Ink 0.3.9: tattoos anywhere on the body of Jason and Lucia.
+-- Nosee Ink 0.3.10: tattoos anywhere on the body of Jason and Lucia.
 -- This script is the page in the Nosee Mod Menu, the design panel, the keys, the camera and the hints on screen.
 -- Everything that touches the skin, the clothes and the pose is in plugins\nosee_ink.asi (see eklenti\nosee_ink.cpp).
 -- Needs: scripts\nosee_mod_menu.luau, scripts\lib\ui_kit_draw.luau, scripts\nosee_ink\*.png (previews, buttons)
 
 local Draw = require("ui_kit_draw")
 
-local PAGE, VERSION = "nosee_ink", "0.3.9"
-local OFF, PANEL, PLACE = 0, 1, 2
+local PAGE, VERSION = "nosee_ink", "0.3.10"
+local OFF, PANEL, PLACE, DRAW = 0, 1, 2, 3
 local FOV = 40.0
 
 -- By hash: some names are missing from the game's name table while it runs.
 local N = {
     ped = "0x6471F11FF69D8A77",
+    partner = "0xDA47D31E9BE29968",
     offset = "0x4F1ED7B7E7660CD7",
     freeze = "0x294E68AB82610485",
     cam_new = "0x15B993B9A8320786",
@@ -32,7 +33,7 @@ local cam, cam_on, view, view_age = nil, false, nil, 0
 local cam_time, cam_said = 0, 0 -- for the log
 local frozen = nil
 local menu_open, menu_age = false, 0
-local want_enter, leaving = 0, false
+local want_enter, want_mate, leaving = 0, false, false
 local toast, toast_left = "", 0
 local hello_in, heard = 0, false
 
@@ -51,10 +52,48 @@ end
 
 -- Keys -------------------------------------------------------------------------
 
+-- Money --------------------------------------------------------------------------------
+-- The game's own has no function a mod could call, VISE brings one. Where it is missing (ViceHook) everything is free.
+local kit = { machine = false, ink = {}, prices = true, partner = false } -- what the plugin last said, see send_kit
+local MACHINE, BOTTLE = 750, 45 -- as in eklenti\atolye.h
+local BOTTLES = {
+    { "Black", 0x0E0E0E }, { "Red", 0xC8141C }, { "Orange", 0xE8661A }, { "Yellow", 0xF2C81E }, { "Green", 0x1E8C3A },
+    { "Blue", 0x1E50C8 }, { "Purple", 0x6A28A8 }, { "Brown", 0x5E3418 }, { "Pink", 0xF07AA8 }, { "White", 0xF0F0F0 },
+}
+local money = { WALLET = 0x96F2DE61, cash = nil, bank = 0, age = 9 }
+function money.look() -- cash nil: no money here
+    local ok, n = call("VISE::_ADD_CASH", "u32,i64->i64", money.WALLET, 0)
+    money.cash = ok and type(n) == "number" and n >= 0 and n or nil
+    local ok2, b = call("VISE::_GET_BANK_BALANCE", "->i64")
+    money.bank = money.cash ~= nil and ok2 and type(b) == "number" and b > 0 and b or 0
+    money.age = 0
+end
+function money.enough(sum) -- out of one pocket, never out of both
+    money.look()
+    return money.cash == nil or money.cash >= sum or money.bank >= sum
+end
+function money.pay(sum)
+    money.look()
+    if sum <= 0 or money.cash == nil then
+        return
+    end
+    local ok, left = false, nil
+    if money.cash >= sum then
+        ok, left = call("VISE::_ADD_CASH", "u32,i64->i64", money.WALLET, -sum)
+    elseif money.bank >= sum then
+        ok, left = call("VISE::_BANK_DEBIT", "i64->i64", sum)
+    end
+    vise.log(string.format("[nosee_ink] odeme %d: %s", sum, ok and tostring(left) or "alinamadi"))
+    money.look()
+end
+function money.text(sum)
+    return (money.cash == nil or sum <= 0) and "Free" or "$" .. sum
+end
+
 -- While tattooing the plugin keeps the keyboard from every other mod, and so from vise.input too. It reads the keys
 -- itself, by the clock, and sends them here as bits, in this order. A press is counted there, never here: one press is
 -- one step however slow the picture is.
-local KEYS = { "W", "A", "S", "D", "Q", "E", "R", "F", "Z", "C", "X", "UP", "DOWN", "LEFT", "RIGHT", "RETURN", "SPACE", "BACK", "LSHIFT", "V", "H", "LMB", "RMB", "G" }
+local KEYS = { "W", "A", "S", "D", "Q", "E", "R", "F", "Z", "C", "X", "UP", "DOWN", "LEFT", "RIGHT", "RETURN", "SPACE", "BACK", "LSHIFT", "V", "H", "LMB", "RMB", "G", "MMB", "LCTRL", "Y", "1", "2", "3", "4", "5" }
 local now, hit, long, again = {}, {}, {}, {} -- held; just pressed; held for long; just pressed or repeating
 local news, keys_age = { x = 0, y = 0, w = 0 }, 9 -- x, y, w: how far the mouse and its wheel went, in the panel
 local device = 0 -- used last: 0 keyboard and mouse, 1 Xbox, 2 PlayStation controller
@@ -123,6 +162,14 @@ local function send_page()
             id = "yap", type = "action", label = "Get tattooed right here",
             help = "No need to go to a studio: tattooing starts where you stand, the same as with the artist.",
         },
+        {
+            id = "partner", type = "action", label = "Tattoo " .. (s.side < 0 and "your partner" or (s.side == 1) ~= kit.partner and "Jason" or "Lucia"),
+            help = "You do it yourself, with your own machine and ink. Your partner has to stand next to you.",
+        },
+        {
+            id = "fiyat", type = "toggle", value = kit.prices, label = "Studio prices",
+            help = "The artist asks for money: more for a large or detailed tattoo. Off: the artist works for free.",
+        },
         { id = "durum", type = "info", label = status },
         {
             id = "klasor", type = "action", label = "Open my tattoo folder",
@@ -186,7 +233,41 @@ local function player()
     local ok, ped = call(N.ped, "->h")
     return ok and ped or nil
 end
+local function partner() -- the other of the two, when they are there
+    local ok, ped = call(N.partner, "->h")
+    if not ok or type(ped) ~= "string" and type(ped) ~= "number" then
+        return nil
+    end
+    local ok2, there = call("0xD1F0E9882BD42914", "h->b", ped) -- ENTITY::DOES_ENTITY_EXIST
+    return ok2 and there == true and ped or nil
+end
+local function subject() -- the one the tattoos are made on
+    if kit.partner then
+        return partner()
+    end
+    return player()
+end
+local function near_partner() -- a few steps away at most
+    local a, b = player(), partner()
+    if a == nil or b == nil then
+        return false
+    end
+    local ok, x, y, z = call("0x6C660BB25792A0F9", "h,b->v3", a, true)
+    local ok2, u, v, w = call("0x6C660BB25792A0F9", "h,b->v3", b, true)
+    return ok and ok2 and type(z) == "number" and type(w) == "number" and (x - u) ^ 2 + (y - v) ^ 2 < 25 and math.abs(z - w) < 2
+end
+local still = nil -- the partner, held in place while they are tattooed
 local function freeze(on)
+    if still ~= nil then
+        call(N.freeze, "h,b->", still, false)
+        still = nil
+    end
+    if on and kit.partner then
+        still = partner()
+        if still ~= nil then
+            call(N.freeze, "h,b->", still, true)
+        end
+    end
     if on then
         frozen = player()
         if frozen ~= nil then
@@ -228,7 +309,7 @@ local function trouble(what)
     end
 end
 local function camera(v)
-    local ped = player()
+    local ped = subject()
     if ped == nil then
         return trouble("oyuncu yok")
     end
@@ -270,6 +351,19 @@ local function check_camera(dt)
         cam_said = 2
         local ok, on = call(N.cam_seen, "i32->b", cam)
         vise.log("[nosee_ink] camera " .. tostring(cam) .. ", on screen: " .. tostring(ok and on))
+        -- A point one metre ahead and 20 cm up: where the plugin takes it to be, and where the game says it is.
+        local ped, v = subject(), view
+        local x, y, z
+        if ped ~= nil and v ~= nil then
+            x, y, z = world(ped, v.px + v.fx + v.ux * 0.2, v.py + v.fy + v.uy * 0.2, v.pz + v.fz + v.uz * 0.2)
+        end
+        if x ~= nil and buffer ~= nil then
+            local bx, by = buffer.create(16), buffer.create(16)
+            local ok2, seen = call("0x3374F13934AF2850", "v3,buf,buf->b", x, y, z, bx, by) -- GRAPHICS::GET_SCREEN_COORD_FROM_WORLD_COORD
+            if ok2 and seen then
+                vise.log(string.format("[nosee_ink] nokta: %.4f %.4f, beklenen 0.5000 %.4f", buffer.readf32(bx, 0), buffer.readf32(by, 0), 0.5 - 0.2 / (2 * math.tan(math.rad(FOV / 2)))))
+            end
+        end
     end
 end
 
@@ -377,7 +471,7 @@ local GLYPHS = {}
 for row, names in ipairs({
     { "cross", "circle", "square", "triangle", "l1", "r1", "l2", "r2", "l3", "r3", "ls", "rs", "dpad", "dpad_lr", "dpad_ud", "warn" },
     { "W", "A", "S", "D", "Q", "E", "R", "F", "Z", "C", "X", "V", "H", "up", "down", "left" },
-    { "right", "mouse", "wheel", "lmb", "rmb", "pointer", "folder", "lr_keys", "ud_keys", "G", "dpad_r" },
+    { "right", "mouse", "wheel", "lmb", "rmb", "pointer", "folder", "lr_keys", "ud_keys", "G", "dpad_r", "B" },
 }) do
     for i, name in ipairs(names) do
         GLYPHS[name] = { i - 1, row - 1, 1 }
@@ -385,6 +479,10 @@ for row, names in ipairs({
 end
 for i, name in ipairs({ "Enter", "Space", "Back", "Shift", "on", "off" }) do
     GLYPHS[name] = { i * 2 - 2, 3, 2 }
+end
+GLYPHS.mmb = { 12, 3, 1 }
+for i, name in ipairs({ "brush", "eraser", "picker", "stencil", "bucket", "undo", "redo", "view", "turn_l", "turn_r", "body", "hair", "round", "soft", "spray", "palette" }) do
+    GLYPHS[name] = { i - 1, 4, 1 } -- for drawing: plain white, they take a colour
 end
 local function glyph_size(name, h)
     if string.sub(name, 1, 4) == "btn_" then
@@ -400,18 +498,18 @@ local function glyph(name, x, y, h, color) -- returns its width
     end
     local g, pic = GLYPHS[name], Draw.picture("nosee_ink/arayuz.png", "nosee_ink_arayuz")
     if pic ~= nil then
-        Draw.image(pic, x, y, w, h, color, { g[1] / 16, g[2] / 4, (g[1] + g[3]) / 16, (g[2] + 1) / 4 })
+        Draw.image(pic, x, y, w, h, color, { g[1] / 16, g[2] / 5, (g[1] + g[3]) / 16, (g[2] + 1) / 5 })
     end
     return w
 end
 -- What is pressed for what, by the device used last. Everything the keyboard does a controller does too.
 local BUTTONS = {
     [0] = { ok = { "Enter" }, back = { "Back" }, alt = { "X" }, hair = { "H" }, view = { "V" }, tabs = { "Q", "E" }, packs = { "F", "R" }, near = { "C", "Z" }, look = { "rmb" },
-        ink = { "Space" }, move = { "W", "A", "S", "D" }, drag = { "rmb", "mouse" }, turn_cam = { "mouse" }, size = { "wheel" }, turn = { "Q", "E" }, fast = { "Shift" }, rows = { "ud_keys" }, change = { "lr_keys" }, areas = { "G" }, toggle = { "Space" }, take = { "E" } },
+        ink = { "Space" }, move = { "W", "A", "S", "D" }, drag = { "rmb", "mouse" }, turn_cam = { "mouse" }, size = { "wheel" }, turn = { "Q", "E" }, fast = { "Shift" }, rows = { "ud_keys" }, change = { "lr_keys" }, areas = { "G" }, toggle = { "Space" }, take = { "E" }, pen = { "lmb" }, spin = { "rmb" }, pan = { "mmb" }, brush = { "Shift", "wheel" } },
     [1] = { ok = { "btn_a" }, back = { "btn_b" }, alt = { "btn_x" }, hair = { "btn_y" }, view = { "btn_r3" }, tabs = { "btn_lb", "btn_rb" }, packs = { "btn_lt", "btn_rt" }, near = { "btn_l3" },
-        look = { "btn_rs" }, turn_cam = { "btn_rs" }, ink = { "btn_a" }, move = { "btn_ls" }, size = { "btn_lt", "btn_rt" }, turn = { "btn_lb", "btn_rb" }, fast = { "btn_l3" }, rows = { "btn_dpad_ud" }, change = { "btn_dpad_lr" }, toggle = { "btn_a" }, take = { "dpad_r" } },
+        look = { "btn_rs" }, turn_cam = { "btn_rs" }, ink = { "btn_a" }, move = { "btn_ls" }, size = { "btn_lt", "btn_rt" }, turn = { "btn_lb", "btn_rb" }, fast = { "btn_l3" }, rows = { "btn_dpad_ud" }, change = { "btn_dpad_lr" }, toggle = { "btn_a" }, take = { "dpad_r" }, pen = { "btn_a" }, spin = { "btn_rs" }, brush = { "btn_lt", "btn_rt" } },
     [2] = { ok = { "cross" }, back = { "circle" }, alt = { "square" }, hair = { "triangle" }, view = { "r3" }, tabs = { "l1", "r1" }, packs = { "l2", "r2" }, near = { "l3" },
-        look = { "rs" }, turn_cam = { "rs" }, ink = { "cross" }, move = { "ls" }, size = { "l2", "r2" }, turn = { "l1", "r1" }, fast = { "l3" }, rows = { "dpad_ud" }, change = { "dpad_lr" }, toggle = { "cross" }, take = { "dpad_r" } },
+        look = { "rs" }, turn_cam = { "rs" }, ink = { "cross" }, move = { "ls" }, size = { "l2", "r2" }, turn = { "l1", "r1" }, fast = { "l3" }, rows = { "dpad_ud" }, change = { "dpad_lr" }, toggle = { "cross" }, take = { "dpad_r" }, pen = { "cross" }, spin = { "rs" }, brush = { "l2", "r2" } },
 }
 local function button(what, x, y, h, color) -- one or two glyphs; returns their width
     local w = 0
@@ -429,14 +527,23 @@ local function button_width(what, h)
     return w
 end
 -- Bottom right, as the game shows them: WORD (button) pairs. { what, word, color }
-local function hints(list)
-    local x, y, h = Draw.width() - 40, 991 * K, 30 * K
+local function hints(list, edge, up) -- edge: where they end, if not at the right of the screen; up: how much higher
+    local x, y, h = edge or Draw.width() - 40, 991 * K - (up or 0), 30 * K
+    -- A single backdrop keeps long keyboard legends within the drawing budget.
+    local backdrop = device == 0 and #list >= 6
+    if backdrop then
+        local width = 0
+        for _, item in ipairs(list) do
+            width = width + button_width(item[1], h) + 31 + put(item[2], 0, 0, { face = "heavy", track = 1.35, measure = true })
+        end
+        Draw.rect(x - width + 4, y - 14, width + 12, h + 16, PANEL_INK)
+    end
     for i = #list, 1, -1 do
         local w = button_width(list[i][1], h)
         x = x - w
         button(list[i][1], x, y - 6 * K, h)
         x = x - 11
-        x = x - put(list[i][2], x, y, { face = "heavy", track = 1.35, align = "right", color = list[i][3], shadow = true }) - 20
+        x = x - put(list[i][2], x, y, { face = "heavy", track = 1.35, align = "right", color = list[i][3], shadow = not backdrop }) - 20
     end
 end
 
@@ -477,6 +584,10 @@ local looked = -1
 local tab_scroll = 0
 local mode_age = 0 -- seconds since the panel or the placing began
 local mouse = { x = 372, y = 500, on = false }
+local art = { -- drawing on the skin, see art.enter; what is set stays as it is until the game is closed
+    tool = 1, shape = 1, size = 12, other = 160, gap = 0.25, alpha = 1, rot = 0, own = false, colour = 1, at = 1, design = 1, -- at: which pack
+    n = 0, back = 0, row = "tool", pen = false, drag = nil, wet = {}, boxes = {}, -- n: strokes so far; back: those taken back
+}
 local edited = nil -- the row of "My tattoos" that is being changed
 
 local function find(c)
@@ -488,6 +599,15 @@ local function build_tab(t, c)
     local function item(i, x, w, h)
         i.x, i.y, i.w, i.h, i.row = x, y, w, h, row
         t.items[#t.items + 1] = i
+    end
+    if t.id == "shop" then
+        for n = -1, #BOTTLES - 1 do
+            row = row + 1 -- the bottles are only named by their colour: a letter is a piece, and there are 400 in a frame
+            item({ shop = n }, X0, PW - 2 * X0 - 4, 56)
+            y = y + 56
+        end
+        t.height = y
+        return
     end
     if t.id == "mine" then
         for i, r in ipairs(mine.rows) do
@@ -501,6 +621,8 @@ local function build_tab(t, c)
     if c.user then
         row = 1
         item({ folder = true }, X0, PW - 2 * X0 - 4, 64)
+        y, row = y + 64 + 8, 2
+        item({ canvas = true }, X0, PW - 2 * X0 - 4, 64)
         y = y + 64 + 16
         local function line(text, color)
             t.lines[#t.lines + 1] = { y = y, text = text, color = color }
@@ -544,6 +666,9 @@ local function build() -- after the designs or the tattoos on the body changed
     tabs = { { name = "My tattoos", id = "mine" } }
     for _, c in ipairs(cats) do
         tabs[#tabs + 1] = { name = c.name, id = "cat", cat = c }
+    end
+    if not kit.partner then
+        tabs[#tabs + 1] = { name = "Supplies", id = "shop" }
     end
     for i, t in ipairs(tabs) do
         build_tab(t, t.cat)
@@ -762,14 +887,32 @@ local function draw_list(t, dt)
                 else
                     card(it.d.n, it.x, y, it.w, false)
                 end
-            elseif it.folder then
+            elseif it.shop ~= nil then
+                local b, ink = BOTTLES[it.shop + 1], on and INK or TEXT
+                if on then
+                    bar(it.x, y, it.w, it.h - 1)
+                else
+                    Draw.rect(it.x, y + it.h - 1, it.w, 1, LINE)
+                end
+                local mid = y + it.h / 2
+                if b ~= nil then
+                    Draw.rect(it.x + 14, mid - 15, 30, 30, EDGE)
+                    Draw.rect(it.x + 16, mid - 13, 26, 26, { math.floor(b[2] / 65536) % 256, math.floor(b[2] / 256) % 256, b[2] % 256, 1 })
+                end
+                put(b ~= nil and b[1] or "Tattoo machine", it.x + 60, mid - CAP / 2, { color = ink })
+                local have = b ~= nil and (kit.ink[it.shop + 1] or 0) or nil
+                put(have == nil and (kit.machine and "Yours" or "") or have > 0 and have .. " left" or "", it.x + it.w - 130, mid - CAP / 2, { color = on and { 70, 69, 82, 1 } or MUTED, align = "right" })
+                if have ~= nil or not kit.machine then
+                    put(money.text(have ~= nil and BOTTLE or MACHINE), it.x + it.w - 16, mid - CAP / 2, { color = ink, align = "right" })
+                end
+            elseif it.folder or it.canvas then
                 if on then
                     bar(it.x, y, it.w, it.h)
                 else
                     Draw.rect(it.x, y, it.w, it.h, TAB)
                 end
-                glyph("folder", it.x + 16, y + 15, 34, on and INK or TEXT)
-                put("Open my picture folder", it.x + 66, y + it.h / 2 - CAP / 2, { color = on and INK or TEXT })
+                glyph(it.canvas and "brush" or "folder", it.x + 16, y + 15, 34, on and INK or TEXT)
+                put(it.canvas and "Draw it yourself (experimental)" or "Open my picture folder", it.x + 66, y + it.h / 2 - CAP / 2, { color = on and INK or TEXT })
             else
                 local r = it.r
                 if on then
@@ -824,6 +967,12 @@ local function draw_panel(dt)
             local w = button("packs", x, y + 148, 28)
             put("Next pack", x + w + 10, y + 153, { cap = 15.5, color = MUTED })
         end
+    elseif t.id == "shop" then
+        Draw.rect(X0, 828, PW - 2 * X0, 1.5, LINE)
+        if money.cash ~= nil then
+            put("Cash $" .. money.cash .. ", bank $" .. money.bank, X0, y + 8, { color = TEXT })
+        end
+        put("For drawing, and for tattooing your partner yourself", X0, y + 48, { cap = 16.5, color = MUTED })
     elseif t.id == "mine" then
         put("No tattoos yet. Pick a design in another tab.", X0, GY + 20, { color = MUTED })
     end
@@ -831,8 +980,10 @@ local function draw_panel(dt)
     local l = {}
     if it ~= nil and it.d ~= nil then
         l[1] = { "ok", "PLACE" }
-    elseif it ~= nil and it.folder then
+    elseif it ~= nil and (it.folder or it.canvas) then
         l[1] = { "ok", "OPEN" }
+    elseif it ~= nil and it.shop ~= nil then
+        l[1] = { "ok", "BUY" }
     elseif it ~= nil then
         if it.r.hash == nil then
             l[1] = { "ok", "ADJUST" }
@@ -851,6 +1002,517 @@ local function draw_panel(dt)
     end
 end
 
+local function paint(c)
+    c = c == 0 and 0x0E0E0E or c -- the tone of the ink in the previews
+    return { math.floor(c / 65536) % 256, math.floor(c / 256) % 256, c % 256, 1 }
+end
+local function sure(what) -- true at the second press
+    if ask > 0 and ask_for == what then
+        ask = 0
+        return true
+    end
+    ask, ask_for = 3, what
+    return false
+end
+-- Drawing ------------------------------------------------------------------------------
+-- The player's own hand on the skin itself. Laid out as the painting screen of Rust, whose players know it: tools,
+-- brush and colours on the right, undo and the view at the top left, the body between them. This script moves the
+-- pointer and holds the brush; where that is on the skin is found by the plugin (see "drawing on the skin" there).
+art.RW = 404 -- how wide the panel on the right is
+art.TOOLS = { "brush", "eraser", "picker", "stencil", "bucket" }
+art.TOOL_NAMES = { "Brush", "Eraser", "Pick a colour", "Stencil", "Fill" }
+art.SHAPES = { "round", "soft", "spray" }
+art.SPRAY = 3
+art.fresh, art.on = {}, false -- the end of the line that the plugin has not sent yet; the pointer is on the skin
+art.SHAPE_NAMES = { "Round", "Soft", "Spray" }
+-- { colour, the bottle it is made of: as atolye::bottle_of says }
+art.PALETTE = {
+    { 0x24242A, 1 }, { 0x6B6F73, 1 }, { 0xF0F0F0, 10 }, { 0x4F2E1E, 8 }, { 0x733222, 2 }, { 0xAD4F18, 3 }, { 0xC48F4E, 3 }, { 0x78305F, 9 },
+    { 0x7C1520, 2 }, { 0xB0221C, 2 }, { 0xF62B22, 2 }, { 0xFF4F2A, 9 }, { 0xFF6C0C, 3 }, { 0xFF8F0C, 3 }, { 0xFFB018, 4 }, { 0xFFD60A, 4 },
+    { 0xCBD022, 4 }, { 0x7CB33C, 5 }, { 0x23913C, 5 }, { 0x065F2A, 5 }, { 0x1B4A2C, 5 }, { 0x0CAE9E, 5 }, { 0x04758C, 6 }, { 0x08A5D2, 6 },
+    { 0x4DB6FF, 6 }, { 0x1757CC, 6 }, { 0x1A2C70, 6 }, { 0x3E3092, 6 }, { 0x6448A8, 7 }, { 0x9F6FD0, 7 }, { 0xD2358E, 9 }, { 0xDF6787, 9 },
+}
+-- What can be set for each tool: the rows a controller goes through, and the arrow keys
+art.ROWS = {
+    { "tool", "shape", "size", "gap", "alpha", "colour" }, { "tool", "shape", "size", "alpha" }, { "tool" },
+    { "tool", "pack", "design", "size", "alpha", "rot", "own" }, { "tool", "colour", "alpha" },
+}
+art.MORE = { "undo", "redo", "part", "zoom", "save" }
+art.STENCILS = 16 -- on a page
+function art.rows()
+    local l = {}
+    for _, from in ipairs({ art.ROWS[art.tool], art.MORE }) do
+        for _, id in ipairs(from) do
+            l[#l + 1] = id
+        end
+    end
+    return l
+end
+function art.edge() -- where the panel begins
+    return Draw.width() - art.RW
+end
+function art.enter()
+    art.row, art.pen, art.drag, art.wet, toast_left = "tool", false, nil, {}, 0
+    art.fresh, art.on = {}, false
+    mouse.x, mouse.y, mouse.on = art.edge() / 2, 540, true
+end
+function art.packs() -- all there are, one after the other
+    local l = {}
+    for _, c in ipairs(cats) do
+        for _, p in ipairs(c.packs) do
+            l[#l + 1] = p
+        end
+    end
+    return l
+end
+function art.pack()
+    local l = art.packs()
+    if #l == 0 then
+        return nil
+    end
+    art.at = (art.at - 1) % #l + 1
+    art.design = clamp(art.design, 1, #l[art.at].list)
+    return l[art.at]
+end
+function art.set_tool(i)
+    local was = art.tool
+    art.tool = (i - 1) % #art.TOOLS + 1
+    if (was == 4) ~= (art.tool == 4) then -- a stencil has a size of its own
+        art.size, art.other = art.other, art.size
+    end
+    local there = false
+    for _, id in ipairs(art.rows()) do
+        there = there or id == art.row
+    end
+    if not there then
+        art.row = "tool"
+    end
+end
+function art.set_colour(i)
+    art.colour = (i - 1) % #art.PALETTE + 1
+    if art.tool == 2 or art.tool == 3 then
+        art.set_tool(1)
+    end
+end
+function art.step(id, by) -- one step of a row; 0: the row was chosen itself
+    local on = by == 0 and 1 or by
+    if id == "tool" then
+        art.set_tool(art.tool + on)
+    elseif id == "shape" then
+        art.shape = (art.shape - 1 + on) % #art.SHAPES + 1
+    elseif id == "size" then
+        art.size = clamp(art.size * 1.12 ^ by, 1, 300)
+    elseif id == "gap" then
+        art.gap = clamp(art.gap + 0.05 * by, 0.05, 3)
+    elseif id == "alpha" then
+        art.alpha = clamp(art.alpha + 0.05 * by, 0.05, 1)
+    elseif id == "rot" then
+        art.rot = (art.rot + 5 * by + 180) % 360 - 180
+    elseif id == "own" then
+        art.own = not art.own
+    elseif id == "colour" then
+        art.set_colour(art.colour + on)
+    elseif id == "pack" then
+        art.at, art.design = art.at + on, 1
+        art.pack()
+    elseif id == "design" then
+        local p = art.pack()
+        art.design = p ~= nil and (art.design - 1 + on) % #p.list + 1 or 1
+    elseif id == "page" then
+        local p = art.pack()
+        local last = p ~= nil and math.floor((#p.list - 1) / art.STENCILS) or 0
+        local page = (math.floor((art.design - 1) / art.STENCILS) + on) % (last + 1)
+        art.design = page * art.STENCILS + 1
+    elseif id == "part" then
+        cmd({ act = "part", d = on })
+    elseif by < 0 then
+        return
+    elseif id == "undo" or id == "redo" then
+        cmd({ act = "art_" .. id })
+    elseif id == "save" then
+        cmd({ act = "art_save" })
+    elseif id == "view" or id == "hair" then
+        cmd({ act = id })
+    end
+end
+-- The sliders: from what to what, and whether they go by size or by ratio
+art.SLIDERS = { size = { 1, 300, true }, gap = { 0.05, 3, true }, alpha = { 0.05, 1 }, rot = { -180, 180 } }
+art.NAMES = { size = "Size", gap = "Spacing", alpha = "Opacity", rot = "Rotation" }
+art.TRACK = { 116, 178 } -- from the left edge of the panel, and how long
+function art.slide(id)
+    local r, k = art.SLIDERS[id], clamp((mouse.x - art.edge() - art.TRACK[1]) / art.TRACK[2], 0, 1)
+    art[id] = r[3] and r[1] * (r[2] / r[1]) ^ k or r[1] + (r[2] - r[1]) * k
+    if id == "rot" and math.abs(art.rot) < 4 then
+        art.rot = 0
+    end
+end
+function art.hit() -- what the pointer is on
+    for _, b in ipairs(art.boxes) do
+        if mouse.x >= b[1] and mouse.x < b[1] + b[3] and mouse.y >= b[2] and mouse.y < b[2] + b[4] then
+            return b
+        end
+    end
+    return nil
+end
+function art.lift()
+    art.fresh.x = nil
+    if art.pen then
+        art.pen = false
+        cmd({ act = "pen", on = 0 })
+    end
+end
+function art.press()
+    local t = {
+        act = "pen", on = 1, x = mouse.x - Draw.width() / 2, y = mouse.y - 540, tool = art.tool, r = art.size / 2, gap = art.gap, a = art.alpha,
+        c = art.PALETTE[art.colour][1], shape = art.shape - 1,
+    }
+    if art.tool == 4 then
+        local p = art.pack()
+        if p == nil then
+            return
+        end
+        t.n, t.rot, t.own = p.list[art.design].n, art.rot, art.own and 1 or 0
+    end
+    -- The plugin's answer comes a frame or two later: until then the line goes on here, or it would trail behind the pointer
+    local fresh = art.fresh
+    if art.pen and art.on and art.tool == 1 and art.shape ~= art.SPRAY and fresh.x ~= nil then
+        fresh[#fresh + 1] = { t.x, t.y, t.r, paint(t.c), 3, fresh.x, fresh.y }
+    end
+    fresh.x, fresh.y = t.x, t.y
+    art.pen = true
+    cmd(t)
+end
+function art.keys(t, dt)
+    local edge = art.edge()
+    if device == 0 then
+        mouse.x, mouse.y = clamp(mouse.x + news.x, 0, Draw.width() - 1), clamp(mouse.y + news.y, 0, 1079)
+    else -- everything on the panel is reached with the buttons
+        mouse.x, mouse.y = clamp(mouse.x + news.x, 8, edge - 8), clamp(mouse.y + news.y, 8, 1071)
+    end
+    if news.w ~= 0 then
+        art.size = clamp(art.size * 1.12 ^ news.w, 1, 300)
+    end
+    local down = now.SPACE or device == 0 and now.LMB or device ~= 0 and now.RETURN
+    if art.drag ~= nil then
+        if now.LMB then
+            return art.slide(art.drag)
+        end
+        art.drag = nil
+    end
+    if art.pen then
+        if down then
+            return art.press()
+        end
+        return art.lift()
+    end
+    if hit.LMB and mode_age > 0.3 then
+        local b = art.hit()
+        if b ~= nil then
+            if art.SLIDERS[b[5]] ~= nil then
+                art.row, art.drag = b[5], b[5]
+                return art.slide(b[5])
+            elseif b[5] == "tool" then
+                art.set_tool(b[6])
+            elseif b[5] == "shape" then
+                art.shape = b[6]
+            elseif b[5] == "colour" then
+                art.set_colour(b[6])
+            elseif b[5] == "design" then
+                art.design = b[6]
+            elseif b[5] == "turn" then
+                t.srot = b[6]
+            elseif b[5] ~= "none" then
+                art.step(b[5], b[6] or 0)
+            end
+            return
+        end
+    end
+    if hit.BACK then
+        if art.n == 0 or sure("discard") then
+            cmd({ act = "back" })
+        end
+        return
+    end
+    if mode_age > 0.3 and down and mouse.x < edge and (hit.SPACE or hit.LMB or hit.RETURN) then
+        return art.press()
+    end
+    for i = 1, #art.TOOLS do
+        if hit[tostring(i)] then
+            art.set_tool(i)
+        end
+    end
+    if hit.X or now.LCTRL and again.Z then art.step("undo", 1) end
+    if now.LCTRL and again.Y then art.step("redo", 1) end
+    if now.LCTRL then
+        t.zoom, t.szoom = 0, 0
+    end
+    if device == 0 then
+        t.x, t.y, t.rot = axis(long, "A", "D"), axis(long, "S", "W"), axis(long, "Q", "E")
+        t.sx, t.sy, t.srot = axis(hit, "A", "D"), axis(hit, "S", "W"), axis(hit, "Q", "E")
+        if again.F or again.R then art.step("size", again.R and 1 or -1) end
+        if hit.G then art.step("part", 1) end
+        if hit.RETURN then
+            return art.step("save", 1)
+        end
+    elseif hit.Q or hit.E then
+        art.set_tool(art.tool + (hit.E and 1 or -1))
+    end
+    local rows, at = art.rows(), 1
+    for i, id in ipairs(rows) do
+        at = id == art.row and i or at
+    end
+    if again.UP then art.row = rows[(at - 2) % #rows + 1] end
+    if again.DOWN then art.row = rows[at % #rows + 1] end
+    if art.row == "zoom" then
+        t.zoom, t.szoom = clamp(t.zoom + axis(long, "LEFT", "RIGHT"), -1, 1), clamp(t.szoom + axis(hit, "LEFT", "RIGHT"), -1, 1)
+    elseif again.LEFT or again.RIGHT then
+        local by = again.RIGHT and 1 or -1
+        if art.row ~= "save" and art.row ~= "undo" and art.row ~= "redo" or hit.LEFT or hit.RIGHT then
+            art.step(art.row, by)
+        end
+    end
+end
+
+function art.box(x, y, w, h, id, val)
+    art.boxes[#art.boxes + 1] = { x, y, w, h, id, val }
+end
+function art.head(text, y, value) -- a section
+    local x = art.edge()
+    Draw.rect(x + 12, y, art.RW - 24, 34, TAB)
+    title(text, x + 24, y + 9, 17, TEXT)
+    if value ~= nil then
+        put(value, x + art.RW - 24, y + 10, { cap = 14.5, color = MUTED, align = "right", max = 230 })
+    end
+end
+function art.slider(id, y)
+    local x, r, v, on = art.edge(), art.SLIDERS[id], art[id], art.row == id
+    local k = r[3] and math.log(v / r[1]) / math.log(r[2] / r[1]) or (v - r[1]) / (r[2] - r[1])
+    local tx, tw = x + art.TRACK[1], art.TRACK[2]
+    if on then
+        Draw.rect(x + 12, y + 4, 4, 28, PINK)
+    end
+    put(art.NAMES[id], x + 24, y + 11, { cap = 15, color = on and TEXT or MUTED })
+    Draw.rect(tx, y + 8, tw, 20, TRACK)
+    if k * tw >= 1 then
+        Draw.rect(tx, y + 8, clamp(k, 0, 1) * tw, 20, PINK)
+    end
+    put(id == "rot" and string.format("%.0f°", v + 0.0) or id == "size" and string.format("%.0f", v + 0.0) or string.format("%.2f", v), x + art.RW - 24, y + 11, { cap = 15, align = "right" })
+    art.box(tx - 8, y, tw + 16, 36, id)
+end
+function art.draw_stencils(y)
+    local x, p = art.edge(), art.pack()
+    art.head("Stencils", y, p ~= nil and p.name or nil)
+    if p == nil then
+        return
+    end
+    local from = math.floor((art.design - 1) / art.STENCILS) * art.STENCILS
+    for i = 1, math.min(art.STENCILS, #p.list - from) do
+        local cx, cy = x + 20 + (i - 1) % 4 * 93, y + 46 + math.floor((i - 1) / 4) * 93
+        if from + i ~= art.design then
+            card(p.list[from + i].n, cx, cy, 84, false)
+        end
+        art.box(cx, cy, 84, 84, "design", from + i)
+    end
+    local at = art.design - from
+    card(p.list[art.design].n, x + 20 + (at - 1) % 4 * 93, y + 46 + math.floor((at - 1) / 4) * 93, 84, true)
+    y = y + 46 + 4 * 93 + 4
+    for i, b in ipairs({ { "pack", "Pack" }, { "page", "Page" } }) do
+        local bx, on = x + 20 + (i - 1) * 186, art.row == b[1]
+        Draw.rect(bx, y, 177, 40, on and PINK or TAB)
+        Draw.icon("arrow_left", bx + 6, y + 6, 28, 28, on and INK or TEXT)
+        Draw.icon("arrow_right", bx + 143, y + 6, 28, 28, on and INK or TEXT)
+        put(b[2], bx + 88, y + 13, { cap = 15, align = "center", color = on and INK or TEXT })
+        art.box(bx, y, 88, 40, b[1], -1)
+        art.box(bx + 88, y, 89, 40, b[1], 1)
+    end
+end
+function art.draw_colours(y)
+    local x, chosen = art.edge(), art.PALETTE[art.colour]
+    art.head("Colour", y, BOTTLES[chosen[2]][1] .. ", " .. (kit.ink[chosen[2]] or 0) .. " left")
+    local cw, ch = 90, 42
+    local function cell(i)
+        return x + 20 + (i - 1) % 4 * (cw + 2), y + 46 + math.floor((i - 1) / 4) * (ch + 2)
+    end
+    for i, c in ipairs(art.PALETTE) do
+        local cx, cy = cell(i)
+        if i ~= art.colour then
+            if i == 1 then -- nearly the colour of the panel
+                Draw.rect(cx, cy, cw, ch, TRACK)
+                Draw.rect(cx + 1, cy + 1, cw - 2, ch - 2, paint(c[1]))
+            else
+                Draw.rect(cx, cy, cw, ch, paint(c[1]))
+            end
+        end
+        if (kit.ink[c[2]] or 0) <= 0 then -- its bottle is empty
+            Draw.rect(cx + cw - 22, cy + ch / 2 - 2, 14, 4, { 249, 249, 249, 0.75 })
+        end
+        art.box(cx, cy, cw + 2, ch + 2, "colour", i)
+    end
+    local cx, cy = cell(art.colour)
+    Draw.rect(cx - 5, cy - 5, cw + 10, ch + 10, art.row == "colour" and PINK or TEXT)
+    Draw.rect(cx - 1, cy - 1, cw + 2, ch + 2, INK)
+    Draw.rect(cx + 1, cy + 1, cw - 2, ch - 2, paint(chosen[1]))
+end
+function art.ink(w) -- { x, y, half as wide, colour, _, from x, from y }: a round end and the straight piece before it
+    local d, x, y = math.max(2, w[3] * 2), Draw.width() / 2 + w[1], 540 + w[2]
+    Draw.shape("circle", x - d / 2, y - d / 2, d, d, w[4])
+    if w[6] == nil then
+        return
+    end
+    local fx, fy = Draw.width() / 2 + w[6], 540 + w[7]
+    local long = math.sqrt((x - fx) ^ 2 + (y - fy) ^ 2)
+    if Draw.backend() == "game" then
+        if long > 0.5 then
+            Draw.line(fx, fy, x, y, d, w[4])
+        end
+        return
+    end
+    local n = math.min(12, math.ceil(long / math.max(1, d * 0.3))) -- only the game turns a piece
+    for i = 1, n - 1 do
+        Draw.shape("circle", fx + (x - fx) * i / n - d / 2, fy + (y - fy) * i / n - d / 2, d, d, w[4])
+    end
+end
+function art.draw()
+    local x = art.edge()
+    art.boxes = {}
+    -- On the skin: what is not in its picture yet, and the brush
+    Draw.clip({ 0, 0, x, 1080 })
+    for i = math.max(1, #art.wet - 49), #art.wet do -- the game draws few things in a frame, and the panel needs its share
+        art.ink(art.wet[i])
+    end
+    for i = #art.fresh, 1, -1 do
+        local w = art.fresh[i]
+        art.ink(w)
+        w[5] = w[5] - 1
+        if w[5] <= 0 then
+            table.remove(art.fresh, i)
+        end
+    end
+    local on_skin = mouse.x < x and (device ~= 0 or art.hit() == nil) and not now.RMB
+    if on_skin and mouse.y > 0 then
+        local d = math.max(7, art.size)
+        if art.tool == 4 and not art.pen then
+            local p = art.pack()
+            if p ~= nil then
+                preview(p.list[art.design].n, mouse.x - d / 2, mouse.y - d / 2, d)
+                local a = math.rad(art.rot) -- its up
+                Draw.shape("circle", mouse.x + math.sin(a) * d * 0.56 - 5, mouse.y - math.cos(a) * d * 0.56 - 5, 10, 10, PINK)
+            end
+        elseif art.tool == 1 or art.tool == 2 then
+            Draw.shape("ring", mouse.x - d / 2 - 1, mouse.y - d / 2 - 1, d + 2, d + 2, SHADE)
+            Draw.shape("ring", mouse.x - d / 2, mouse.y - d / 2, d, d, art.tool == 2 and PINK or TEXT)
+        else
+            glyph(art.TOOLS[art.tool], mouse.x - 3, mouse.y - 31, 34)
+        end
+    end
+    Draw.clip(nil)
+    -- Top left
+    for i, b in ipairs({ { "undo", art.n > 0 }, { "redo", art.back > 0 }, { "view", true }, { "hair", true }, { "part", true, "body" }, { "turn", true, "turn_l", -1 }, { "turn", true, "turn_r", 1 } }) do
+        local bx, on = 24 + (i - 1) * 60, art.row == b[1]
+        Draw.rect(bx, 24, 52, 52, on and PINK or PANEL_INK)
+        glyph(b[3] or b[1], bx + 10, 34, 32, not b[2] and TRACK or on and INK or TEXT)
+        art.box(bx, 24, 52, 52, b[1], b[4])
+    end
+    -- The panel
+    Draw.rect(x, 0, art.RW, 1080, PANEL_INK)
+    art.head("Tools (experimental)", 24, art.TOOL_NAMES[art.tool])
+    for i, name in ipairs(art.TOOLS) do
+        local bx, on = x + 30 + (i - 1) * 70, i == art.tool
+        if on then
+            Draw.shape("circle", bx - 2, 68, 60, 60, art.row == "tool" and PINK or TEXT)
+        end
+        glyph(name, bx + 11, 81, 34, on and INK or TEXT)
+        art.box(bx - 6, 64, 68, 66, "tool", i)
+    end
+    local y = 146
+    if art.tool ~= 3 then
+        art.head("Brush", y)
+        if art.tool <= 2 then
+            for i, name in ipairs(art.SHAPES) do
+                local bx = x + art.RW - 142 + (i - 1) * 42
+                if i == art.shape then
+                    Draw.rect(bx, y, 38, 34, art.row == "shape" and PINK or TRACK)
+                end
+                glyph(name, bx + 7, y + 5, 24)
+                art.box(bx, y, 42, 34, "shape", i)
+            end
+        end
+        y = y + 40
+        for _, id in ipairs(art.ROWS[art.tool]) do
+            if art.SLIDERS[id] ~= nil then
+                art.slider(id, y)
+                y = y + 38
+            end
+        end
+        y = y + 8
+    end
+    if art.tool == 4 then
+        put("My colour", x + 24, y + 11, { cap = 15, color = art.row == "own" and TEXT or MUTED })
+        if art.row == "own" then
+            Draw.rect(x + 12, y + 4, 4, 28, PINK)
+        end
+        glyph(art.own and "on" or "off", x + art.RW - 84, y + 3, 30)
+        Draw.rect(x + art.RW - 120, y + 5, 26, 26, paint(art.PALETTE[art.colour][1]))
+        art.box(x + 12, y, art.RW - 24, 36, "own")
+        art.draw_stencils(y + 46)
+    elseif art.tool ~= 2 then
+        art.draw_colours(y)
+    end
+    local on = art.row == "save"
+    Draw.rect(x + 12, 900, art.RW - 24, 56, on and PINK or art.n > 0 and TEXT or TRACK)
+    title("Save and exit", x + art.RW / 2, 919, 20, (on or art.n > 0) and INK or TEXT, "center")
+    art.box(x + 12, 900, art.RW - 24, 56, "save")
+    local gone = ask > 0 and ask_for == "discard"
+    if art.row == "zoom" then
+        put("Zoom", x + art.RW / 2, 872, { cap = 15, align = "center", color = PINK })
+    end
+    art.box(x, 0, art.RW, 1080, "none")
+    local l = { { "pen", ({ "DRAW", "ERASE", "PICK", "STAMP", "FILL" })[art.tool] }, { "spin", "ROTATE" }, { "near", "ZOOM" }, { "brush", "SIZE" }, { "alt", "UNDO" } }
+    if device == 0 then
+        table.insert(l, 3, { "pan", "MOVE" })
+        table.insert(l, 6, { "ok", "SAVE" })
+    else
+        l[3] = { "rows", "SELECT" }
+        table.insert(l, 4, { "change", "CHANGE" })
+        table.insert(l, 5, { "turn", "TOOL" })
+    end
+    l[#l + 1] = { "back", gone and "AGAIN" or "CANCEL", gone and PINK or nil }
+    if x < 1300 then -- a narrow screen: in two lines
+        hints({ l[1], l[2], l[3], l[4] }, x - 24, 50)
+        hints({ table.unpack(l, 5) }, x - 24)
+    else
+        hints(l, x - 24)
+    end
+    if mouse.x >= x or device == 0 and art.hit() ~= nil then
+        glyph("pointer", mouse.x - 5, mouse.y - 3, 38)
+    end
+end
+vise.events.on("nosee_ink:art", function(p)
+    if type(p) ~= "table" then
+        return
+    end
+    art.n, art.back = tonumber(p.n) or 0, tonumber(p.back) or 0
+    local c = tonumber(p.c) or -1
+    for i, k in ipairs(art.PALETTE) do
+        if k[1] == c then
+            art.set_colour(i)
+        end
+    end
+end)
+vise.events.on("nosee_ink:wet", function(p)
+    art.wet = {}
+    art.on = type(p) == "table" and tonumber(p.on) == 1
+    if type(p) == "table" and type(p.t) == "string" then
+        for x, y, r, c, on in string.gmatch(p.t, "(%-?[%d%.]+) (%-?[%d%.]+) ([%d%.]+) (%d+) (%d)") do
+            local w, last = { tonumber(x), tonumber(y), tonumber(r), paint(tonumber(c)) }, art.wet[#art.wet]
+            if on == "1" and last ~= nil then
+                w[6], w[7] = last[1], last[2]
+            end
+            art.wet[#art.wet + 1] = w
+        end
+    end
+end)
+
 -- Placing ------------------------------------------------------------------------------
 
 local function num(k)
@@ -865,10 +1527,6 @@ local TINTS = {
     { "Dark green", 0x0E4A26 }, { "Teal", 0x0E8080 }, { "Light blue", 0x4AA8E0 }, { "Blue", 0x1E50C8 }, { "Navy", 0x14245E }, { "Purple", 0x6A28A8 },
     { "Magenta", 0xB41E8C }, { "Pink", 0xF07AA8 },
 }
-local function paint(c)
-    c = c == 0 and 0x0E0E0E or c -- the tone of the ink in the previews
-    return { math.floor(c / 65536) % 256, math.floor(c / 256) % 256, c % 256, 1 }
-end
 local function tint_of(now) -- its place in TINTS
     for i, t in ipairs(TINTS) do
         if t[2] == (now or -1) then
@@ -1006,7 +1664,7 @@ local function draw_place()
     elseif inks.open then
         return draw_inks()
     end
-    local W, PITCH = PLACE_W, 38
+    local W, PITCH = PLACE_W, 36
     local x1 = W - X0
     Draw.rect(0, 0, W, 1080, PANEL_INK)
     title(num("edit") ~= 0 and "Adjust tattoo" or "Place tattoo", X0, 42, 33, TEXT)
@@ -1026,6 +1684,20 @@ local function draw_place()
     else
         put(at ~= nil and at[1].name or "", X0 + 172, 176, { color = MUTED, max = x1 - X0 - 172 })
     end
+    local need = num("need")
+    if need ~= 0 then
+        local names = {}
+        for i, b in ipairs(BOTTLES) do
+            if math.floor(need / 2 ^ (i - 1)) % 2 == 1 then
+                names[#names + 1] = b[1]
+            end
+        end
+        put("No ink: " .. table.concat(names, ", "), X0 + 172, 250, { cap = 15.5, color = WARN, max = x1 - X0 - 172 })
+    elseif kit.partner then
+        put("Your own ink", X0 + 172, 250, { cap = 15.5, color = MUTED })
+    elseif num("edit") == 0 then
+        put("Price: " .. money.text(num("price")), X0 + 172, 250, { cap = 15.5, color = PINK })
+    end
     local auto = num("auto") ~= 0
     local w = button("view", X0 + 172, 214, 30)
     put(auto and "Auto camera: On" or "Auto camera: Off", X0 + 182 + w, 220, { color = auto and PINK or TEXT, max = x1 - X0 - 182 - w })
@@ -1035,7 +1707,7 @@ local function draw_place()
         local mid, color = y + PITCH / 2, on and INK or TEXT
         if on then
             bar(X0, y, W - 2 * X0, PITCH - 1)
-        elseif i ~= row_at - 1 then
+        elseif i ~= row_at - 1 and (id == "part" or id == "tint" or id == "zoom") then
             Draw.rect(X0, y + PITCH - 1, W - 2 * X0, 1, LINE)
         end
         local named = put(ROW_NAMES[id], X0 + 16, mid - CAP / 2, { color = color })
@@ -1109,7 +1781,7 @@ local function draw_place()
             local d = clamp(num("dist"), 0.28, 3.2)
             slider(math.log(3.2 / d) / math.log(3.2 / 0.28), string.format("%.1fx", 0.9 / d))
         else
-            switch(num("hair") ~= 0)
+            switch(num(id) ~= 0)
         end
     end
     -- The direct way, without the rows
@@ -1135,10 +1807,12 @@ end
 local function draw_toast(text)
     local tw = put(text, 0, 0, { measure = true }) + 56
     local left = s.mode == PANEL and PW or s.mode == PLACE and PLACE_W or 0
-    local x = left + (Draw.width() - left - tw) / 2
-    Draw.rect(x, 56, tw, 56, PANEL_INK)
-    Draw.rect(x, 56, 4, 56, PINK)
-    put(text, x + tw / 2 + 2, 56 + 28 - CAP / 2, { align = "center" })
+    local wide = s.mode == DRAW and art.edge() or Draw.width()
+    local x = left + (wide - left - tw) / 2
+    local y = s.mode == DRAW and 100 or 56 -- below the buttons at the top
+    Draw.rect(x, y, tw, 56, PANEL_INK)
+    Draw.rect(x, y, 4, 56, PINK)
+    put(text, x + tw / 2 + 2, y + 28 - CAP / 2, { align = "center" })
 end
 
 -- One frame ------------------------------------------------------------------------
@@ -1148,14 +1822,6 @@ local function look(n)
         looked = n
         cmd({ act = "look", n = n })
     end
-end
-local function sure(what) -- true at the second press
-    if ask > 0 and ask_for == what then
-        ask = 0
-        return true
-    end
-    ask, ask_for = 3, what
-    return false
 end
 local function show_item(t) -- scrolls so that the chosen one is seen, with the name of its pack above the first row
     local it = t.items[t.sel]
@@ -1208,6 +1874,22 @@ local function use_item(t)
     if it.folder then
         say("Folder opened. Behind the game? Alt+Tab")
         cmd({ act = "folder" })
+    elseif it.canvas then
+        if kit.machine then
+            edited = nil
+            cmd({ act = "draw" })
+        else
+            say("You need a tattoo machine first: it is under Supplies")
+        end
+    elseif it.shop ~= nil then
+        local sum = it.shop < 0 and MACHINE or BOTTLE
+        if it.shop < 0 and kit.machine then
+            say("You have a tattoo machine already")
+        elseif not money.enough(sum) then
+            say("Not enough money: $" .. sum .. " is needed")
+        else
+            cmd({ act = "buy", n = it.shop })
+        end
     elseif it.d ~= nil then
         edited = nil
         cmd({ act = "pick", n = it.d.n })
@@ -1267,7 +1949,7 @@ local function panel_mouse(t)
     end
     return true
 end
-local function panel_keys(m)
+local function panel_keys(m, dt)
     local t = find(tab)
     if t == nil then
         return
@@ -1424,7 +2106,11 @@ local function place_keys(t)
         cmd({ act = "hair" })
     end
     if mode_age > 0.3 and (hit.SPACE or device ~= 0 and hit.RETURN) then -- a controller's A or cross arrives as RETURN; not with the press that chose the design
-        cmd({ act = "ok" })
+        if num("price") > 0 and not money.enough(num("price")) then
+            say("Not enough money: this tattoo costs $" .. num("price"))
+        else
+            cmd({ act = "ok" })
+        end
     elseif hit.BACK then
         cmd({ act = "back" })
     end
@@ -1434,17 +2120,22 @@ local function session(dt)
     mode_age = mode_age + dt
     ask = math.max(0, ask - dt)
     -- "move" also tells the plugin that this script still runs, and how much of the screen the panel covers
-    local t = { act = "move", menu = menu_open and 1 or 0, panel = s.mode == PLACE and PLACE_W or PW }
+    local t = { act = "move", scr = Draw.width(), menu = menu_open and 1 or 0, panel = s.mode == DRAW and -art.RW or s.mode == PLACE and PLACE_W or PW }
     if not busy then
         t.zoom, t.szoom = axis(long, "C", "Z"), axis(hit, "C", "Z")
         t.fast = now.LSHIFT and 1 or 0
         if s.mode == PLACE then
             place_keys(t)
+        elseif s.mode == DRAW then
+            art.keys(t, dt)
         else
-            panel_keys(t)
+            panel_keys(t, dt)
         end
     end
     cmd(t)
+    if busy and s.mode == DRAW then
+        art.lift()
+    end
     if not busy then
         if hit.V then
             cmd({ act = "view" })
@@ -1530,7 +2221,8 @@ function desk.pressed() -- by which way, or nil
     end
     return got
 end
-function desk.start()
+function desk.start(mate) -- mate: on the partner
+    desk.mate = mate == true
     desk.want, desk.again, desk.why, desk.put = 8, 0, "", 2
 end
 function desk.put_away(dt) -- the phone first: its keys would stay on the screen. True while it is still out; after two seconds it starts anyway
@@ -1555,7 +2247,7 @@ function desk.step(dt)
             vise.log("[nosee_ink] dovme baslamadi: " .. toast)
         elseif not desk.put_away(dt) and desk.again <= 0 then
             desk.again = 0.5
-            cmd({ act = "enter" })
+            cmd({ act = "enter", partner = desk.mate and 1 or 0 })
         end
         return
     end
@@ -1647,7 +2339,11 @@ local function tick(dt)
         want_enter = want_enter - dt
         if not menu_open and not (now.BACK or now.RETURN) then
             want_enter = 0
-            desk.start()
+            if want_mate and not near_partner() then
+                say("Your partner has to stand next to you")
+            else
+                desk.start(want_mate)
+            end
         end
     end
     toast_left = math.max(0, toast_left - dt)
@@ -1672,6 +2368,8 @@ local function tick(dt)
         draw_panel(dt)
     elseif s.mode == PLACE and not menu_open then
         draw_place()
+    elseif s.mode == DRAW and not menu_open then
+        art.draw()
     end
     if text ~= nil then
         draw_toast(text)
@@ -1702,8 +2400,10 @@ vise.events.on("nosee:set", function(e)
     if not heard then
         return say("The Nosee Ink plugin does not answer")
     end
-    if e.item == "yap" then
-        want_enter = 30
+    if e.item == "fiyat" then
+        cmd({ act = "prices", on = kit.prices and 0 or 1 })
+    elseif e.item == "yap" or e.item == "partner" then
+        want_enter, want_mate = 30, e.item == "partner"
         vise.events.emit("nosee:close", true)
     elseif e.item == "klasor" then
         say("Folder opened. Behind the game? Alt+Tab")
@@ -1820,6 +2520,25 @@ vise.events.on("nosee_ink:inks", function(p) -- see send_inks in nosee_ink.cpp
     end
     inks.at = math.min(inks.at, #inks.list)
 end)
+vise.events.on("nosee_ink:kit", function(p)
+    if type(p) ~= "table" or type(p.b) ~= "string" then
+        return
+    end
+    local was = kit.partner
+    kit.machine, kit.prices, kit.partner, kit.ink = tonumber(p.m) == 1, tonumber(p.prices) ~= 0, tonumber(p.partner) == 1, {}
+    for n in string.gmatch(p.b, "%d+") do
+        kit.ink[#kit.ink + 1] = tonumber(n)
+    end
+    if was ~= kit.partner then
+        build()
+        vise.events.emit("nosee_ink:partner", { on = kit.partner }) -- the studio script leaves them alone meanwhile
+    end
+end)
+vise.events.on("nosee_ink:pay", function(p)
+    if type(p) == "table" and type(p.sum) == "number" then
+        money.pay(p.sum)
+    end
+end)
 vise.events.on("nosee_ink:mine", function(p)
     local done, lines = whole("mine", p)
     if not done then
@@ -1851,6 +2570,8 @@ vise.events.on("nosee_ink:state", function(p)
         mode_age, areas.open, inks.open = 0, false, false
         if s.mode == PLACE then
             row_at, pull.wide, pull.tall = 2, 0, 0
+        elseif s.mode == DRAW then
+            art.enter()
         end
     end
     s.side = tonumber(p.side) or -1
@@ -1863,6 +2584,7 @@ vise.events.on("nosee_ink:state", function(p)
     end
     if was == OFF and s.mode ~= OFF then
         toast_left, leaving, looked, ask, row_at = 0, false, -1, 0, 2
+        money.look()
         mouse.x, mouse.y, mouse.on, mouse.moved = 372, 500, false, 0
         freeze(true)
     elseif was ~= OFF and s.mode == OFF then

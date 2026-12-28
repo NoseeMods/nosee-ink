@@ -5,7 +5,7 @@
 <p align="center"><b>Two tattoo studios for GTA VI. 2,393 tattoos, anywhere on Jason and Lucia.</b></p>
 
 <p align="center">
-<img alt="Version 0.3.9" src="https://img.shields.io/badge/version-0.3.9-e286d2?style=for-the-badge">
+<img alt="Version 0.3.10" src="https://img.shields.io/badge/version-0.3.10-e286d2?style=for-the-badge">
 <img alt="GTA VI 1.0.2.1" src="https://img.shields.io/badge/GTA_VI-1.0.2.1-9058c0?style=for-the-badge">
 <img alt="VISE" src="https://img.shields.io/badge/VISE-0.9.8%2B-6a3d9a?style=for-the-badge">
 <img alt="ViceHook" src="https://img.shields.io/badge/ViceHook-0.28.1%2B-6a3d9a?style=for-the-badge">
@@ -23,7 +23,9 @@ Nosee Ink opens two tattoo studios in GTA VI. Put any tattoo on Jason and Lucia:
 ## What you get
 
 - **2,393 tattoos.** 293 new designs, and 2,100 tattoos from the game itself, also the ones no shop sells.
-- **Everything is free.** No tattoo costs money in the game right now.
+- **Tattoo your partner.** Buy a tattoo machine and inks on the Supplies page and tattoo Lucia as Jason, or Jason as Lucia.
+- **Draw your own tattoo on the skin (experimental).** A first look at what comes with 0.4.0: brush, eraser, stencils and 32 colors, straight on the body.
+- **Studio prices, if you want them.** The artist asks for money. Switch the prices off in the Nosee Mod Menu and every tattoo is free. With ViceHook everything is free.
 - **Any place, any size, any color.** Move, turn, stretch (both ways or to one side only), mirror and fade a tattoo, or wrap it round an arm or a leg. The face works too.
 - **Your own designs.** Put your pictures in a folder and use them as tattoos.
 - **Remove old tattoos.** Take off the tattoos you got in the game before, and bring them back if you change your mind.
@@ -53,6 +55,14 @@ Nosee Ink opens two tattoo studios in GTA VI. Put any tattoo on Jason and Lucia:
 **With the free Nosee Mod Menu you can use Nosee Ink anywhere, without going to a studio.** It is a separate mod: https://github.com/NoseeMods/nosee-mod-menu/releases/latest
 
 Press **Delete** (controller: press the right stick + D-pad left), open **Nosee Ink** and choose **Get tattooed right here**. The same page marks the studios on the map, opens your picture folder and removes tattoos.
+
+## How to draw your own tattoo (experimental)
+
+1. Buy the tattoo machine and some inks on the **Supplies** page.
+2. Open the **User** tab and choose **Draw it yourself (experimental)**.
+3. Draw on the skin, turn the body around, then choose **Save and exit**. All keys are at the bottom of the screen.
+
+This is an early version. The finished one comes with 0.4.0.
 
 ![Nosee Mod Menu](assets/mod-menu.jpg)
 
@@ -84,7 +94,7 @@ Put PNG, JPG or WEBP pictures in the folder `nosee_ink/User`. With VISE it is ne
 
 ### The setup as open Python files
 
-`Nosee-Ink-0.3.9-Python.zip` in [Releases](../../releases/latest) has the same setup as open Python files. You can read every line before you run it. It has both versions, VISE and ViceHook.
+`Nosee-Ink-0.3.10-Python.zip` in [Releases](../../releases/latest) has the same setup as open Python files. You can read every line before you run it. It has both versions, VISE and ViceHook.
 
 1. Install [Python 3.12](https://www.python.org/downloads/) (64-bit).
 2. Close the game and unpack the whole zip.
@@ -112,7 +122,7 @@ The setup copies your saves first and builds the studios from your own game file
 
 ### No .exe, also for 6Mods Installer
 
-`Nosee-Ink-0.3.9-No-EXE.zip` in [Releases](../../releases/latest) has folders to copy, for VISE and for ViceHook.
+`Nosee-Ink-0.3.10-No-EXE.zip` in [Releases](../../releases/latest) has folders to copy, for VISE and for ViceHook.
 
 **With 6Mods Installer:**
 

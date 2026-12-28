@@ -134,7 +134,7 @@ inline Step step(double dt)
 {
     if (!g_job.on) return IDLE;
     g_job.t += dt;
-    if (!(player() == g_job.ped) || g_job.t > 12) return stop(), FAILED;
+    if (!(subject() == g_job.ped) || g_job.t > 12) return stop(), FAILED;
     if (!quiet() || !Call(0xFCB8DFE9665755DB, {g_job.id[0], g_job.id[1]}).yes()) return BUSY;
     const bool ok = Call(0x33E80177B03DA5B6, {g_job.ped.lo, g_job.ped.hi, g_job.id[0], g_job.id[1], 0}).yes();
     logf("kiyafet giydirildi: %d, %.0f ms", ok, g_job.t * 1000);

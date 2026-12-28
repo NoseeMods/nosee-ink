@@ -1,5 +1,5 @@
 // Nosee Ink: what is shared by the parts: the host, the log, safe memory reads and the game's own functions.
-// All addresses belong to game 1.0.2.1 (Xbox build, timestamp 0x6AF783D4); right_game() refuses anything else.
+// All addresses belong to game 1.0.2.1 (Xbox build, timestamp 0x6AF783D4); right_game() refuses any other build.
 #pragma once
 #ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
@@ -85,21 +85,42 @@ constexpr uint32_t D_DECOR = 0x8f02dd8, D_CATALOG = 0xab566c0, D_CATLOCK = 0x98d
 
 template <class F> F game(const Site& s) { return reinterpret_cast<F>(g_base + s.rva); }
 
+constexpr uint32_t kStamp = 0x6AF783D4, kImage = 0x0B06D000; // of the game as it is on the disc
+// Some launchers (Tequila) put a part of their own behind the last one of the game: the image is larger then, and all of
+// the game is where it always is. So more is fine, as long as the parts of the game that can be read stand at their places.
+inline bool same_layout()
+{
+    uint8_t h[0x1000];
+    if (!rd(g_base, h) || get<uint16_t>(h, 0) != IMAGE_DOS_SIGNATURE) return true; // header taken away: the code below tells
+    const uint32_t at = get<uint32_t>(h, 0x3C);
+    if (at > sizeof h - 0x200 || get<uint32_t>(h, at) != IMAGE_NT_SIGNATURE) return true;
+    const uint32_t n = get<uint16_t>(h, at + 6), first = at + 24 + get<uint16_t>(h, at + 20);
+    for (uint32_t i = 0; i < n && first + 40 * (i + 1) <= sizeof h; ++i)
+        if (!memcmp(h + first + 40 * i, ".data\0\0", 8)) return get<uint32_t>(h, first + 40 * i + 12) == 0x67E2000;
+    return true;
+}
 inline bool right_game()
 {
     vise_target_image_info_v1 t{};
     t.size = sizeof t;
-    if (g_host->target_image(g_host->ctx, &t) != VISE_OK || t.coff_timestamp != 0x6AF783D4 || t.image_size != 0x0B06D000) {
-        logf("bu oyun surumu desteklenmiyor, mod kapali");
+    if (g_host->target_image(g_host->ctx, &t) != VISE_OK) return logf("the mod loader does not say which game this is, the mod stays off"), false;
+    if (t.coff_timestamp != kStamp || t.image_size < kImage || t.image_size > kImage + 0x4000000ull) {
+        logf("this version of the game is not supported (stamp %u, size %llx), the mod stays off", t.coff_timestamp, static_cast<unsigned long long>(t.image_size));
         return false;
     }
     g_base = uintptr_t(t.base_address);
-    for (const Site* s : {&S_TEXTURE, &S_LETGO, &S_BAKE, &S_APPLY, &S_OWNER, &S_NEWOWNER, &S_SKEL, &S_ENTITY, &S_LOAD, &S_REQUEST, &S_OUTFIT, &S_LOCK, &S_UNLOCK, &S_LIGHT}) {
+    if (t.image_size != kImage) {
+        logf("the game is larger in memory than usual (size %llx), looking closer", static_cast<unsigned long long>(t.image_size));
+        if (!same_layout()) return logf("its parts are at other places, the mod stays off"), false;
+    }
+    for (const Site* s : {&S_LIST, &S_BUILD, &S_LEVEL, &S_POSE, &S_PICTURE, &S_TEXTURE, &S_LETGO, &S_BAKE, &S_APPLY, &S_OWNER, &S_NEWOWNER, &S_SKEL, &S_ENTITY, &S_LOAD, &S_REQUEST, &S_OUTFIT, &S_LOCK, &S_UNLOCK, &S_LIGHT}) {
+        const bool hooked = s == &S_LIST || s == &S_BUILD || s == &S_LEVEL || s == &S_POSE || s == &S_PICTURE; // looked at when they are hooked
+        if (hooked && t.image_size == kImage) continue;
         uint8_t b[16];
-        if (!rd(g_base + s->rva, b)) return false;
+        if (!rd(g_base + s->rva, b)) return logf("the code at %x cannot be read, the mod stays off", s->rva), false;
         const bool patched = b[0] == 0xE9 || (b[0] == 0xFF && b[1] == 0x25); // another mod's hook: still callable
         if (memcmp(b, s->b, 16) && !patched) {
-            logf("%x adresindeki kod beklenenden farkli, mod kapali", s->rva);
+            logf("the code at %x is not the expected one, the mod stays off", s->rva);
             return false;
         }
     }
@@ -125,6 +146,10 @@ struct Ped {
     explicit operator bool() const { return lo || hi; }
 };
 inline Ped player() { Call c(0x6471F11FF69D8A77); return c.ok && c.c.return_count >= 2 ? Ped{c.c.returns[0], c.c.returns[1]} : Ped{}; }
+// The one the tattoos are made on: the player, or for a while the other of the two, who goes along with them.
+inline bool g_on_partner = false;
+inline Ped partner() { Call c(0xDA47D31E9BE29968); return c.ok && c.c.return_count >= 2 ? Ped{c.c.returns[0], c.c.returns[1]} : Ped{}; }
+inline Ped subject() { return g_on_partner ? partner() : player(); }
 inline int player_side() // 0 Jason, 1 Lucia
 {
     switch (Call(0x6BB683FC651CCE47, {0}).u32(0)) { case 0x072b3ff4: return 0; case 0xd058819f: return 1; default: return -1; }

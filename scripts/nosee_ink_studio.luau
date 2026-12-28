@@ -1,4 +1,4 @@
--- Nosee Ink 0.3.9, the studios: two shops of the city whose doors are closed in the game become tattoo studios with furniture,
+-- Nosee Ink 0.3.10, the studios: two shops of the city whose doors are closed in the game become tattoo studios with furniture,
 -- light, an artist, customers, signs and a mark on the map. Written in the subset shared by Luau and plain Lua, so it can
 -- be tested outside the game. The rooms, signs and floors are models made by the setup from the player's own game files.
 
@@ -1872,7 +1872,17 @@ function mate.keep(s, x, y)
         end
     end
 end
+vise.events.on("nosee_ink:partner", function(p) -- the player tattoos them: they are not to be walked about
+    mate.busy = type(p) == "table" and p.on == true
+    if mate.busy and mate.now ~= nil then
+        mate.leave_alone("dovme yapiliyor")
+        mate.now = nil
+    end
+end)
 function mate.look(me)
+    if mate.busy then
+        return
+    end
     local h = mate.partner()
     local s = mate.now
     if s ~= nil and s.h ~= h then
@@ -2792,4 +2802,4 @@ if type(vise.on_unload) == "function" then
         clear_crew()
     end)
 end
-vise.log("[nosee_ink_studio] 0.3.9 hazir")
+vise.log("[nosee_ink_studio] 0.3.10 hazir")

@@ -29,8 +29,8 @@ from PIL import Image  # noqa: E402
 
 import rpf9  # noqa: E402
 
-VERSION = '0.3.9'
-BUSY = ('vodka.exe', 'game_scarlett_master.exe', 'larp.exe', 'larp-znver5.exe', 'darner.exe', 'victory.exe', 'victory-amd.exe', 'revictory.exe', 'vesper.exe', 'dilih.exe')
+VERSION = '0.3.10'
+BUSY = ('vodka.exe', 'game_scarlett_master.exe', 'larp.exe', 'larp-znver5.exe', 'tequila.exe', 'darner.exe', 'victory.exe', 'victory-amd.exe', 'revictory.exe', 'vesper.exe', 'dilih.exe')
 LIST = 'installed.json'
 WHERE = 'oyun.txt'       # tells the plugin where the game is; it reads the game's own tattoos from there
 OLD_TRIAL = ('scripts/nosee_kesif.luau', 'scripts/nosee_kesif', 'mods/stream/nosee_kesif')   # the tool the studios were made with

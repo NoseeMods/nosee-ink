@@ -548,9 +548,10 @@ inline void colour(const Sheet& s, std::vector<uint32_t>& out)
 }
 // Its coloured tattoos are plain pictures, with no colour in the layer. The game reads our texture without a curve, so the
 // colours are written as linear light.
-inline void colour_dye(const Sheet& s, std::vector<uint32_t>& out)
+// rim: the colour where there is no ink, if it is known already. Gives back the one used.
+inline uint32_t colour_dye(const Sheet& s, std::vector<uint32_t>& out, const uint32_t* rim = nullptr)
 {
-    if (s.dye.empty()) return out.clear();
+    if (s.dye.empty()) return out.clear(), 0;
     static const auto light = [] {
         std::array<uint8_t, 1025> t{};
         for (size_t i = 0; i < t.size(); ++i) {
@@ -565,11 +566,12 @@ inline void colour_dye(const Sheet& s, std::vector<uint32_t>& out)
         return o;
     };
     double sum[4]{};
-    for (const Dye& d : s.dye) if (d[3] > 0) { for (size_t k = 0; k < 3; ++k) sum[k] += double(d[k]) * d[3]; sum[3] += d[3]; }
+    if (!rim) for (const Dye& d : s.dye) if (d[3] > 0) { for (size_t k = 0; k < 3; ++k) sum[k] += double(d[k]) * d[3]; sum[3] += d[3]; }
     const double w = sum[3] > 0 ? sum[3] : 1;
-    const uint32_t around = pack({float(sum[0] / w), float(sum[1] / w), float(sum[2] / w), 0}); // no dark rim where the ink ends
+    const uint32_t around = rim ? *rim : pack({float(sum[0] / w), float(sum[1] / w), float(sum[2] / w), 0}); // no dark rim where the ink ends
     out.resize(s.dye.size());
     for (size_t i = 0; i < out.size(); ++i) out[i] = (s.dye[i][3] > 0 ? pack(s.dye[i]) : around) | uint32_t(std::min(s.dye[i][3], 1.f) * 255.f + .5f) << 24;
+    return around;
 }
 
 } // namespace tuval
