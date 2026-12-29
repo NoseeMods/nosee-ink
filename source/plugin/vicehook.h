@@ -442,11 +442,18 @@ inline void make_loop() // makes one thing at a time; ViceHook's calls wait a fe
     }
 }
 
-// SELF: our module; FOLDER: where the scripts' pictures are, with a \ at the end. False: this is not ViceHook, or an old one.
-inline bool start(HMODULE self, const std::string& folder)
+// The ViceHook that runs us, or null under VISE. F: any function of the table we were given, it lies in the loader that made
+// the table. That a loader is in the game says nothing: Tequila loads both when both are in its folder, and VISE brings a
+// ViceHook.dll of its own for ViceHook mods.
+inline HMODULE loader_of(const void* f)
 {
-    if (GetModuleHandleW(L"vise_core.dll")) return false; // VISE brings a ViceHook.dll of its own for ViceHook mods
-    const HMODULE vh = GetModuleHandleW(L"ViceHook.dll");
+    HMODULE m = nullptr;
+    if (f && GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(f), &m) && m && GetProcAddress(m, "scriptRegisterAdditionalThread")) return m;
+    return GetModuleHandleW(L"vise_core.dll") ? nullptr : GetModuleHandleW(L"ViceHook.dll");
+}
+// VH: from loader_of; SELF: our module; FOLDER: where the scripts' pictures are, with a \ at the end. False: this is not ViceHook, or an old one.
+inline bool start(HMODULE vh, HMODULE self, const std::string& folder)
+{
     if (!vh) return false;
     bool all = true;
 #define NOSEE_FIND(n) if (g_api.n = reinterpret_cast<decltype(g_api.n)>(GetProcAddress(vh, #n)); !g_api.n) all = false, logf("ViceHook'ta %s yok", #n);

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.10.1 (2026-12-29), hotfix
+
+### Fixed
+
+- **The tattoo menu did not appear with ViceHook when VISE was in the launcher's folder as well**, for example with Tequila. The camera went to the character and the keys worked, but there was no menu to see. Now the mod looks at which of the two runs it.
+- **Short stutters while you play.** The mod took every change of the player's body for a loaded save and made all tattoos anew. Other mods can cause such a change, again and again. Now it only does that when a save was really loaded.
+
 ## 0.3.10 (2026-12-28)
 
 ### Fixed

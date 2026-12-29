@@ -32,6 +32,7 @@
 #include "mercek.h"
 #include "isaret.h"
 #include "vicehook.h"
+#include "beden.h"
 #include "kurulum.h"
 #include <filesystem>
 #include <fstream>
@@ -45,7 +46,7 @@
 namespace {
 using namespace yer;
 
-constexpr const char* kVersion = "0.3.10";
+constexpr const char* kVersion = "0.3.10.1";
 constexpr float kFrame = 1024.f / 976.f; // the picture has an empty border inside its texture
 constexpr float kWhole = 2.9f;           // metres to the camera that shows the whole body
 constexpr float kOpacity = 0.95f;        // of a new tattoo; most of the game's own have this
@@ -2299,9 +2300,11 @@ bool mount_designs()
 // own ones would stand there as white blocks, one of them sixty metres long: the script must know. VISE names every file it
 // puts in place and says how many it found. A linked folder it leaves out without a word, then it found fewer than there are.
 // A log that says neither proves nothing: nothing is switched off then.
+HMODULE g_vicehook = nullptr; // the ViceHook that runs us, null under VISE
 // 0: all is well, 1: the files are not there, 2: a linked folder, 3: turned down or left out, 4: the path is too long.
 int stream_trouble(const std::string& root)
 {
+    if (g_vicehook) return 0;
     if (GetFileAttributesA((root + "vise_core.dll").c_str()) == INVALID_FILE_ATTRIBUTES) return 0; // ViceHook has another loader
     static const char* const kRooms[2] = {"prop_am_veh_dump_batch_slod", "prop_am_veh_flatdeck_batch_slod"};
     const std::string own = root + "mods\\stream\\nosee_ink";
@@ -2346,8 +2349,12 @@ void VISE_CALL on_tick(void*, double dt)
     if (partner_done(dt)) g_on_partner = false, g_tell = true;
     else if (partner_waits(dt)) g_on_partner = true, g_partner_left = 15;
     const bool swapped = std::exchange(on_partner, g_on_partner) != g_on_partner;
-    const Ped p = subject();
-    const int me = p ? player_side() : -1, side = me < 0 ? -1 : g_on_partner ? 1 - me : me;
+    static beden::Watch watch;
+    Ped p = subject();
+    const int me = p ? player_side() : -1;
+    uintptr_t e = me >= 0 ? entity_of(p) : 0;
+    watch.see(p, e, dt, swapped, &entity_of);
+    const int side = watch.held && g_side >= 0 ? g_side : me < 0 ? -1 : g_on_partner ? 1 - me : me;
     if (!g_models) g_models = deri::read_models();
     // A few times with a pause and then never again: asked in every frame, a file that is not there makes the whole game slow.
     static int tries = 0;
@@ -2372,20 +2379,15 @@ void VISE_CALL on_tick(void*, double dt)
         emit("nosee_ink:desk", k);
     }
     if (g_dead) { if (g_tell) send_state(); return; } // still says why when somebody asks
-    uintptr_t e = 0;
-    if (p && side >= 0) e = entity_of(p);
-    static Ped last, body;
-    // Loading a save makes a new body, and the game drops our pictures with everything else it had loaded: hand them over
-    // again and paint anew. Without this the tattoos are gone until the game is started again.
-    const bool other = e && body && !(p == body);
-    if (e) body = p;
-    if (other && g_mounted && !swapped) g_mounted = false, tries = 0, wait = 1;
-    if (!e || !(p == last)) g_fresh = 60, g_keep = 3; // another body: perhaps a save was loaded
-    last = p;
-    if (e) follow_save(dt, side != g_side || other);
+    // A save was loaded, see beden.h: hand our pictures over again and paint anew. Without this the tattoos are gone until
+    // the game is started again.
+    if (watch.gone && g_mounted) g_mounted = false, tries = 0, wait = 1;
+    if (watch.gone) logf("yeni beden, eskisi yok");
+    if (!e || watch.gone) g_fresh = 60, g_keep = 3;
+    if (e) follow_save(dt, side != g_side || watch.other);
     else g_sent = 0, g_told.clear();
-    if (side != g_side || !e || other) {
-        if (side != g_side || g_mode != OFF || other) {
+    if (side != g_side || !e || watch.other) {
+        if (side != g_side || g_mode != OFF || watch.gone) {
             leave();
             giysi::stop();
             g_work = NONE;
@@ -2480,7 +2482,7 @@ vise_handle_t g_tick, g_event;
 bool prepare()
 {
     const std::wstring root = oyun_deseni::wide(g_dir.substr(0, g_dir.size() - strlen("\\nosee_ink\\")));
-    const bool vise = GetModuleHandleW(L"vise_core.dll") != nullptr;
+    const bool vise = !g_vicehook;
     const kurulum::Places at = kurulum::places_in(root, vise);
     if (!kurulum::there(at.scripts + L"nosee_ink.dat")) return true; // the setup program was here
     auto s = std::make_unique<paket::Store>();
@@ -2509,7 +2511,9 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     // Anything missing: the plugin stays loaded and does nothing.
     if (!right_game()) return VISE_OK;
     if (!find_dir()) return logf("nosee_ink klasoru yok"), VISE_OK;
-    vicehook::start(g_self, g_dir.substr(0, g_dir.size() - strlen("nosee_ink\\")) + "scripts\\");
+    g_vicehook = vicehook::loader_of(reinterpret_cast<const void*>(host->register_tick));
+    logf("yukleyici: %s%s", g_vicehook ? "ViceHook" : "VISE", g_vicehook && GetModuleHandleW(L"vise_core.dll") ? ", vise_core.dll de yuklu" : "");
+    vicehook::start(g_vicehook, g_self, g_dir.substr(0, g_dir.size() - strlen("nosee_ink\\")) + "scripts\\");
     bool good = false;
     try { good = prepare(); } catch (const std::exception& e) { logf("the first start failed: %s", e.what()); }
     if (!good) { // only says why, in the game
