@@ -12,6 +12,14 @@ inline std::atomic<bool> g_on{false}, g_running{false}, g_mine{false}; // mine: 
 inline std::atomic<uint32_t> g_seen{0}, g_moves{0}, g_notches{0}; // for the log
 inline std::atomic<DWORD> g_thread{0};
 
+// Windows tells the hook the place in real pixels, but GetCursorPos and GetClientRect in those of the asking thread's own scale: with
+// Windows' scale above 100% the two did not fit, and the pointer ran off to the lower right (nosee-graffiti issue 1). So we ask in real pixels too.
+struct RealPixels {
+    DPI_AWARENESS_CONTEXT was = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    RealPixels() { if (!was) was = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE); }
+    ~RealPixels() { if (was) SetThreadDpiAwarenessContext(was); }
+    RealPixels(const RealPixels&) = delete;
+};
 inline bool in_front()
 {
     DWORD pid = 0;
@@ -35,6 +43,7 @@ inline bool take(WPARAM what, const MSLLHOOKSTRUCT& m, POINT pointer) // true: n
 }
 inline float per_pixel() // how many of the panel's units (the screen is 1080 of them high) a pixel is
 {
+    const RealPixels real; // the thread is the game's: its own scale comes back
     RECT r{};
     const HWND w = GetForegroundWindow();
     return w && GetClientRect(w, &r) && r.bottom > 200 ? 1080.f / float(r.bottom) : 1.f;
@@ -48,6 +57,7 @@ inline LRESULT CALLBACK hook(int code, WPARAM what, LPARAM at)
 }
 inline void work(HMODULE self)
 {
+    const RealPixels real;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL); // Windows waits for the answer
     g_thread = GetCurrentThreadId();
     const HHOOK h = SetWindowsHookExW(WH_MOUSE_LL, hook, self, 0);

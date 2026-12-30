@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.10.2 (2026-12-30), hotfix
+
+### Fixed
+
+- **The mouse with Windows' display scale above 100%.** While you move a tattoo or look around, the pointer could run off to the lower right by itself. The mod now measures the mouse in real pixels, whatever scale Windows uses.
+
 ## 0.3.10.1 (2026-12-29), hotfix
 
 ### Fixed
