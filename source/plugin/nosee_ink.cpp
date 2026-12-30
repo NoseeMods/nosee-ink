@@ -46,7 +46,7 @@
 namespace {
 using namespace yer;
 
-constexpr const char* kVersion = "0.3.10.2";
+constexpr const char* kVersion = "0.3.10.3";
 constexpr float kFrame = 1024.f / 976.f; // the picture has an empty border inside its texture
 constexpr float kWhole = 2.9f;           // metres to the camera that shows the whole body
 constexpr float kOpacity = 0.95f;        // of a new tattoo; most of the game's own have this
@@ -309,7 +309,7 @@ uint32_t missing_now() { return g_mode == PLACE && g_edit.at < 0 && g_on_partner
 
 // Installed by copying folders, with no setup program: everything lies in one file and the rest is made here, see kurulum.h.
 std::unique_ptr<paket::Store> g_store;
-int g_closed = 0;                  // why there are no studios although the plugin runs; 5 to 8, see desk.CLOSED in nosee_ink.luau
+int g_closed = 0;                  // why there are no studios although the plugin runs; 5 to 9, see desk.CLOSED in nosee_ink.luau
 std::thread g_sheet_maker;
 std::atomic<bool> g_sheet_stop{false};
 std::vector<kurulum::Little> g_little;
@@ -695,11 +695,11 @@ Result work(const Order& o)
         std::vector<uint32_t> px;
         tuval::colour(rows, px);
         if (px.empty() && !p.px.empty()) px.assign(count, tuval::kInk);
-        if (!px.empty() && p.px.empty()) p.px.assign(all, tuval::kInk);
+        if (!px.empty() && p.px.empty()) p.px.assign(all + size_t(n) * tuval::kSpare, tuval::kInk);
         std::copy(px.begin(), px.end(), p.px.begin() + ptrdiff_t(px.empty() ? 0 : first));
         if (rows.dye.empty() && !p.dye.empty()) rows.dye.assign(count, tuval::Dye{});
         const uint32_t colour = tuval::colour_dye(rows, px, p.dye.empty() ? nullptr : &rim[c]);
-        if (!px.empty() && p.dye.empty()) p.dye.assign(all, rim[c] = colour);
+        if (!px.empty() && p.dye.empty()) p.dye.assign(all + size_t(n) * tuval::kSpare, rim[c] = colour);
         std::copy(px.begin(), px.end(), p.dye.begin() + ptrdiff_t(px.empty() ? 0 : first));
         static uint64_t made = 0;
         p.n = n;
@@ -733,6 +733,9 @@ Result work(const Order& o)
         uint64_t h = 14695981039346656037ull;
         for (const auto* v : {&r.paint[c].px, &r.paint[c].dye}) { h = (h ^ v->size()) * 1099511628211ull; for (uint32_t p : *v) h = (h ^ p) * 1099511628211ull; }
         r.paint[c].id = h | 2; // 1: no ink
+        const size_t whole = size_t(n) * size_t(n + tuval::kSpare);
+        if (!r.paint[c].px.empty()) r.paint[c].px.resize(whole, tuval::kInk);
+        if (!r.paint[c].dye.empty()) r.paint[c].dye.resize(whole, rim[c]);
     }
     for (int c = 0; c < kCats; ++c) { if (again[c]) last[c] = r.paint[c]; under[c] = on[c]; }
     kind = what;
@@ -2301,7 +2304,8 @@ bool mount_designs()
 // puts in place and says how many it found. A linked folder it leaves out without a word, then it found fewer than there are.
 // A log that says neither proves nothing: nothing is switched off then.
 HMODULE g_vicehook = nullptr; // the ViceHook that runs us, null under VISE
-// 0: all is well, 1: the files are not there, 2: a linked folder, 3: turned down or left out, 4: the path is too long.
+// 0: all is well, 1: the files are not there, 2: a linked folder, 3: turned down or left out, 4: the path is too long,
+// 9: the launcher is on a drive whose letter the game keeps for itself.
 int stream_trouble(const std::string& root)
 {
     if (g_vicehook) return 0;
@@ -2318,7 +2322,8 @@ int stream_trouble(const std::string& root)
         if (const size_t s = l.find("initial stream scan: "); s != std::string::npos) found = atoll(l.c_str() + s + 21);
         if (l.find("stream file(s) exceeding") != std::string::npos) too_long = true;
         if (l.find("[stream:") == std::string::npos || (l.find(kRooms[0]) == std::string::npos && l.find(kRooms[1]) == std::string::npos)) continue;
-        if (l.find("[stream:sync_error") == std::string::npos) return 0;
+        if (l.find("[stream:bind_failed") != std::string::npos && l.find("reserves drive") != std::string::npos) return 9;
+        if (l.find("[stream:sync_error") == std::string::npos && l.find("[stream:bind_failed") == std::string::npos) return 0;
         turned_down = true;
     }
     if (turned_down) return 3;
@@ -2368,7 +2373,7 @@ void VISE_CALL on_tick(void*, double dt)
         g_hello = false;
         g_sheets_told = -1;
         const int why = g_closed ? g_closed : stream_trouble(g_dir.substr(0, g_dir.size() - strlen("nosee_ink\\")));
-        if (why) logf("the studio files are not loaded (%d): %s", why, why == 1 ? "mods\\stream\\nosee_ink is not complete, run the setup again" : why > 4 ? "see above" : why == 2 ? "VISE skips linked folders (symlinks)" : why == 4 ? "the path of the launcher folder is too long" : "VISE left them out or turned them down, see the lines of vise-vfs");
+        if (why) logf("the studio files are not loaded (%d): %s", why, why == 1 ? "mods\\stream\\nosee_ink is not complete, run the setup again" : why == 9 ? "GTA VI keeps this drive letter for itself: move the launcher folder to C:, D:, E: or F:" : why > 4 ? "see above" : why == 2 ? "VISE skips linked folders (symlinks)" : why == 4 ? "the path of the launcher folder is too long" : "VISE left them out or turned them down, see the lines of vise-vfs");
         emit("nosee_ink:stream", "{\"why\":" + std::to_string(why) + "}");
     }
     tell_sheets(dt);
@@ -2444,8 +2449,8 @@ void VISE_CALL on_tick(void*, double dt)
         if ((g_log_in -= dt) < 0) {
             g_log_in = 5;
             deri::describe();
-            logf("durum: poz %u%s, liste %u, pisirme %u (son %u us), bekleyen %u, yer yok %u, hata %u, boyama %.0f ms, doku %u-%u (%u us), pisirmeye verilen %u, kucultme %d", poz::g_runs.load(), poz::g_failed.load() ? " BOZUK" : "",
-                 deri::g_lists.load(), deri::g_bakes.load(), deri::g_bake_us.load(), deri::g_pending.load(), deri::g_full, deri::g_faults.load(), g_paint_ms, deri::g_made, deri::g_freed, deri::g_make_us.load(), deri::g_given.load(), deri::Full::seen.load());
+            logf("durum: poz %u%s, liste %u, pisirme %u (son %u us), bekleyen %u, yer yok %u, hata %u, boyama %.0f ms, doku %u-%u (%u us), pisirmeye verilen %u, kucultme %d, ayni yer %u", poz::g_runs.load(), poz::g_failed.load() ? " BOZUK" : "",
+                 deri::g_lists.load(), deri::g_bakes.load(), deri::g_bake_us.load(), deri::g_pending.load(), deri::g_full, deri::g_faults.load(), g_paint_ms, deri::g_made, deri::g_freed, deri::g_make_us.load(), deri::g_given.load(), deri::Full::seen.load(), deri::g_again);
             if (g_mode == DRAW) logf("olcum: nokta %zu, bizim kamera farki %.1f en cok %.1f px, olcunce %.2f en cok %.2f px (%s), kemik %zu fark %.1f mm, boy %.4f kat, kalan %.2f mm, ekran %.0f, 1 m %.1f px (bizim %.1f)", g_real.points, g_real.off[0], g_real.off[1], g_real.left[0], g_real.left[1], g_real.lens.ok ? "kullaniliyor" : "KULLANILMIYOR", g_real.bones, g_real.bone * 1000, g_real.grown.by, g_real.over * 1000, g_real.width, g_real.lens.reach, 1080 / kHigh);
             if (g_cam.free) logf("kamera oyuncuda: donus %.2f %.2f, uzaklik %.2f, fare iletisi %u/%u, tekerlek %u", g_mouse[0], g_mouse[1], g_cam.dist, fare::g_moves.load(), fare::g_seen.load(), fare::g_notches.load());
             if (g_mode == PLACE) logf("yerlestirme: %s yer %.3f %.3f %.3f boy %.2f en %.2f uzunluk %.2f sar %d aci %.0f opaklik %.2f kayip %.2f", g_designs[size_t(g_new.design)].name.c_str(), g_new.at.p.x, g_new.at.p.y, g_new.at.p.z, g_new.size, g_new.wide, g_new.tall, g_new.wrap, g_angle, g_new.opacity, g_lost);

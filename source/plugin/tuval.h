@@ -8,6 +8,7 @@ namespace tuval {
 using namespace yer;
 
 constexpr int kFine = 2048;     // the largest picture the game can bake for a part of the skin
+constexpr int kSpare = 256;     // empty rows below every picture, see deri::make_texture
 constexpr int kDraft = 1024;    // while the tattoo is being moved: a quarter of the work
 constexpr int kBleed = 4;      // texels painted beyond the edge of an island, so that no seam shows
 constexpr float kSoft = 0.0003f; // metres the ink spreads in the skin; less than a texel nearly everywhere

@@ -51,7 +51,7 @@ inline std::atomic<uint32_t> g_bake_us{0};
 inline uint32_t g_full = 0; // times no slot was free
 inline std::atomic<uint32_t> g_copies{0}; // lists of second bodies that got the tattoos
 inline std::atomic<uint32_t> g_given{0}, g_make_us{0}; // pictures handed to the bake; how long the last texture took
-inline uint32_t g_made = 0, g_freed = 0;
+inline uint32_t g_made = 0, g_freed = 0, g_again = 0; // again: a new texture lies where one lay before
 
 // --- presets --------------------------------------------------------------------------------------------------
 
@@ -113,11 +113,19 @@ inline uint64_t fresh_content()
     return z ^ (z >> 31);
 }
 
-inline uintptr_t make_texture(const std::vector<uint32_t>& px, int n)
+// Some launchers know a picture by its place in memory and its size, and go on showing the old one when a new one of that
+// size comes to lie there (issue 6, and probably 7). So every texture gets a height of its own; the rows below the picture are empty.
+inline int next_height(const Paint& p)
 {
-    struct { uint16_t w, h, mips; uint8_t depth, format, a, b, c, d, e, f, g[2]; } desc{uint16_t(n), uint16_t(n), 1, 1, 0x1C /* R8G8B8A8_UNORM */, 0xFF, 0, 1, 0, 0, 0, {}};
+    static uint32_t turn = 0;
+    const int spare = std::min(int(std::max(p.px.size(), p.dye.size()) / size_t(p.n)) - p.n, tuval::kSpare) / 4;
+    return spare > 0 ? p.n + 4 * int(1 + turn++ % uint32_t(spare)) : p.n;
+}
+inline uintptr_t make_texture(const std::vector<uint32_t>& px, int n, int h)
+{
+    struct { uint16_t w, h, mips; uint8_t depth, format, a, b, c, d, e, f, g[2]; } desc{uint16_t(n), uint16_t(h), 1, 1, 0x1C /* R8G8B8A8_UNORM */, 0xFF, 0, 1, 0, 0, 0, {}};
     static_assert(sizeof desc == 16);
-    struct { const void* px; uint64_t size, none[3]; } source{px.data(), px.size() * 4, {}};
+    struct { const void* px; uint64_t size, none[3]; } source{px.data(), size_t(n) * size_t(h) * 4, {}};
     alignas(16) uint8_t clear[0x30]{};
     __try {
         return game<uintptr_t (*)(uint64_t, const void*, uint32_t, uint32_t, const void*, uint32_t, uint8_t, void*, uint64_t, void*)>(S_TEXTURE)(0, &desc, 0, 2, &source, 8, 0, clear, 0, nullptr);
@@ -136,7 +144,7 @@ inline void let_go(uintptr_t texture)
 // black that has been under it for years. With a colour here the game reads the picture as ink, see tuval::colour.
 constexpr uint32_t kInkColour = 0xFF438982;
 
-inline void fill(Slot& s, int side, int cat, bool ink, bool dye, uint64_t any_texture)
+inline void fill(Slot& s, int side, int cat, bool ink, bool dye, uint64_t any_texture, float tall_ink = 1, float tall_dye = 1) // tall: how much of the texture's height the picture takes
 {
     const Model& m = g_model[side == 1 && cat == kHead && g_model[kMakeup].ok ? kMakeup : cat];
     memcpy(s.preset, m.preset, kPreset);
@@ -171,12 +179,12 @@ inline void fill(Slot& s, int side, int cat, bool ink, bool dye, uint64_t any_te
         memcpy(s.extra[n], m.extra, 32);
         ++n;
     };
-    const float same[6] = {1, 0, 0, 1, 0, 0};
+    const float same[6] = {1, 0, 0, 1, 0, 0}, of_ink[6] = {1, 0, 0, tall_ink, 0, 0}, of_dye[6] = {1, 0, 0, tall_dye, 0, 0};
     const float full[4][4] = {{0, 0, 0, 1}, {0, 1, 1, 1}, {1, 1, 1, 0}, {1, 0, 0, 0}};
     const float dot[4][4] = {{0, 0, 0, .002f}, {0, .002f, .002f, .002f}, {.002f, .002f, .002f, 0}, {.002f, 0, 0, 0}};
     // Always black first and coloured second: h_picture tells them apart by their place.
-    add(any_texture, ink ? 1.f : 0.f, kParts[cat].set, same, ink ? full : dot, kInkColour);
-    add(any_texture, dye ? 1.f : 0.f, kParts[cat].set, same, dye ? full : dot, dye ? 0u : kInkColour);
+    add(any_texture, ink ? 1.f : 0.f, kParts[cat].set, of_ink, ink ? full : dot, kInkColour);
+    add(any_texture, dye ? 1.f : 0.f, kParts[cat].set, of_dye, dye ? full : dot, dye ? 0u : kInkColour);
     while (n < uint32_t(kLayers)) add(any_texture, 0.f, kParts[cat].set, same, dot, kInkColour);
     put(s.preset, 0xA0, n);
     put(s.preset, 0xA4, n);
@@ -226,15 +234,22 @@ inline bool show(int side, const Paint (&paint)[yer::kCats], uint64_t any_textur
         }
         if (!next[c]) { ++g_full; return false; }
         const double t = now_ms();
-        const uintptr_t texture = ink ? make_texture(paint[c].px, paint[c].n) : 0;
-        const uintptr_t second = dye && (texture || !ink) ? make_texture(paint[c].dye, paint[c].n) : 0;
+        const int n = paint[c].n, h1 = ink ? next_height(paint[c]) : 1, h2 = dye ? next_height(paint[c]) : 1;
+        const uintptr_t texture = ink ? make_texture(paint[c].px, n, h1) : 0;
+        const uintptr_t second = dye && (texture || !ink) ? make_texture(paint[c].dye, n, h2) : 0;
         if ((ink && !texture) || (dye && !second)) {
             if (texture) let_go(texture);
             ++g_full;
             return false;
         }
         if (ink || dye) g_make_us.store(uint32_t((now_ms() - t) * 1000)), g_made += ink + dye;
-        fill(*next[c], side, c, ink, dye, any_texture);
+        for (const uintptr_t t2 : {texture, second}) if (t2) { // for the log
+            static uintptr_t past[64]{};
+            static uint32_t at = 0;
+            g_again += std::find(past, past + 64, t2) != past + 64;
+            past[at++ % 64] = t2;
+        }
+        fill(*next[c], side, c, ink, dye, any_texture, ink ? float(n) / float(h1) : 1.f, dye ? float(n) / float(h2) : 1.f);
         next[c]->id = paint[c].id;
         next[c]->idle = 0;
         next[c]->dye.store(second, std::memory_order_release);

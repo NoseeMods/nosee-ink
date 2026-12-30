@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.10.3 (2026-12-30), hotfix
+
+### Fixed
+
+- **The skin kept showing the first tattoo, or tattoos flickered while you moved them**, with some launchers (reported with Victory Bogdy and Darner Native). Such a launcher most likely takes a new picture for an old one. Now no two pictures in a row have the same size. I could not test this with those two launchers: please tell me if it helped.
+- **White blocks instead of the studios, without a word why, when the launcher is on drive G:.** GTA VI keeps that letter for itself. Now the mod says so on the screen, and tattoos work in front of the studio's door.
+
 ## 0.3.10.2 (2026-12-30), hotfix
 
 ### Fixed
