@@ -1,11 +1,11 @@
--- Nosee Ink 0.3.10.3: tattoos anywhere on the body of Jason and Lucia.
+-- Nosee Ink 0.3.10.4: tattoos anywhere on the body of Jason and Lucia.
 -- This script is the page in the Nosee Mod Menu, the design panel, the keys, the camera and the hints on screen.
 -- Everything that touches the skin, the clothes and the pose is in plugins\nosee_ink.asi (see eklenti\nosee_ink.cpp).
 -- Needs: scripts\nosee_mod_menu.luau, scripts\lib\ui_kit_draw.luau, scripts\nosee_ink\*.png (previews, buttons)
 
 local Draw = require("ui_kit_draw")
 
-local PAGE, VERSION = "nosee_ink", "0.3.10.3"
+local PAGE, VERSION = "nosee_ink", "0.3.10.4"
 local OFF, PANEL, PLACE, DRAW = 0, 1, 2, 3
 local FOV = 40.0
 
@@ -2169,7 +2169,8 @@ local desk = {
     CLOSED = { "Its files are missing: run the Nosee Ink setup again", "VISE skips linked folders (symlinks): install to the real folder", "VISE did not load its files: run the setup again", "The path of the launcher folder is too long",
         "Your game folder was not found: write it into nosee_ink/oyun.txt", "It could not be made from your game: the log file says why",
         "vicerpf_mods.dll is missing or older than 0.2.5", "Restart the game once, then it opens",
-        "Your launcher is on a drive that GTA VI keeps for itself: move its folder to C:, D:, E: or F:" },
+        "Your launcher is on a drive that GTA VI keeps for itself: move its folder to C:, D:, E: or F:",
+        "VISE cannot load files with this launcher: update VISE, or switch Native off in the launcher", "A part of VISE is missing (vise-vfs.asi): install VISE again" },
     at = nil, look = 0, beat = 0, want = 0, again = 0, why = "", up = {}, dumb = 0,
     LOST = "Nosee Ink cannot start: its plugin is not running. Close the game and run the setup again",
 }

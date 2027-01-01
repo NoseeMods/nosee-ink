@@ -5,7 +5,7 @@
 <p align="center"><b>Two tattoo studios for GTA VI. 2,393 tattoos, anywhere on Jason and Lucia.</b></p>
 
 <p align="center">
-<img alt="Version 0.3.10.3" src="https://img.shields.io/badge/version-0.3.10.3-e286d2?style=for-the-badge">
+<img alt="Version 0.3.10.4" src="https://img.shields.io/badge/version-0.3.10.4-e286d2?style=for-the-badge">
 <img alt="GTA VI 1.0.2.1" src="https://img.shields.io/badge/GTA_VI-1.0.2.1-9058c0?style=for-the-badge">
 <img alt="VISE" src="https://img.shields.io/badge/VISE-0.9.8%2B-6a3d9a?style=for-the-badge">
 <img alt="ViceHook" src="https://img.shields.io/badge/ViceHook-0.28.1%2B-6a3d9a?style=for-the-badge">
@@ -94,7 +94,7 @@ Put PNG, JPG or WEBP pictures in the folder `nosee_ink/User`. With VISE it is ne
 
 ### The setup as open Python files
 
-`Nosee-Ink-0.3.10.3-Python.zip` in [Releases](../../releases/latest) has the same setup as open Python files. You can read every line before you run it. It has both versions, VISE and ViceHook.
+`Nosee-Ink-0.3.10.4-Python.zip` in [Releases](../../releases/latest) has the same setup as open Python files. You can read every line before you run it. It has both versions, VISE and ViceHook.
 
 1. Install [Python 3.12](https://www.python.org/downloads/) (64-bit).
 2. Close the game and unpack the whole zip.
@@ -122,7 +122,7 @@ The setup copies your saves first and builds the studios from your own game file
 
 ### No .exe, also for 6Mods Installer
 
-`Nosee-Ink-0.3.10.3-No-EXE.zip` in [Releases](../../releases/latest) has folders to copy, for VISE and for ViceHook.
+`Nosee-Ink-0.3.10.4-No-EXE.zip` in [Releases](../../releases/latest) has folders to copy, for VISE and for ViceHook.
 
 **With 6Mods Installer:**
 

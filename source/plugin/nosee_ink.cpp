@@ -46,7 +46,7 @@
 namespace {
 using namespace yer;
 
-constexpr const char* kVersion = "0.3.10.3";
+constexpr const char* kVersion = "0.3.10.4";
 constexpr float kFrame = 1024.f / 976.f; // the picture has an empty border inside its texture
 constexpr float kWhole = 2.9f;           // metres to the camera that shows the whole body
 constexpr float kOpacity = 0.95f;        // of a new tattoo; most of the game's own have this
@@ -2305,7 +2305,9 @@ bool mount_designs()
 // A log that says neither proves nothing: nothing is switched off then.
 HMODULE g_vicehook = nullptr; // the ViceHook that runs us, null under VISE
 // 0: all is well, 1: the files are not there, 2: a linked folder, 3: turned down or left out, 4: the path is too long,
-// 9: the launcher is on a drive whose letter the game keeps for itself.
+// 9: the launcher is on a drive whose letter the game keeps for itself, 10: VISE could not hook the place where the game
+// takes its files (its "prologue_mismatch", so far with launchers that run the game in their "Native" way), 11: the part of
+// VISE that loads files does not run. In 10 VISE still counts every file as found, only none of them is ever used.
 int stream_trouble(const std::string& root)
 {
     if (g_vicehook) return 0;
@@ -2314,19 +2316,24 @@ int stream_trouble(const std::string& root)
     const std::string own = root + "mods\\stream\\nosee_ink";
     for (const char* n : kRooms) if (GetFileAttributesA((own + "\\" + n + ".zdr").c_str()) == INVALID_FILE_ATTRIBUTES) return 1;
     std::ifstream f(root + "vise.log", std::ios::binary);
-    bool turned_down = false, too_long = false;
+    bool turned_down = false, too_long = false, hooked = false, plugins = false, vfs = false;
     long long found = -1;
     size_t read = 0;
     for (std::string l; read < (16u << 20) && std::getline(f, l); read += l.size()) {
+        if (l.find("loaded plugin '") != std::string::npos) plugins = true;
+        if (l.find("vise-vfs") != std::string::npos) vfs = true;
         if (l.find("[vise-vfs]") == std::string::npos) continue;
+        if (l.find("hooked strPackfileManager") != std::string::npos) hooked = true;
         if (const size_t s = l.find("initial stream scan: "); s != std::string::npos) found = atoll(l.c_str() + s + 21);
         if (l.find("stream file(s) exceeding") != std::string::npos) too_long = true;
         if (l.find("[stream:") == std::string::npos || (l.find(kRooms[0]) == std::string::npos && l.find(kRooms[1]) == std::string::npos)) continue;
         if (l.find("[stream:bind_failed") != std::string::npos && l.find("reserves drive") != std::string::npos) return 9;
-        if (l.find("[stream:sync_error") == std::string::npos && l.find("[stream:bind_failed") == std::string::npos) return 0;
+        if (l.find("[stream:sync_error") == std::string::npos && l.find("[stream:bind_failed") == std::string::npos && l.find("[stream:skipped_loaded") == std::string::npos) return 0;
         turned_down = true;
     }
     if (turned_down) return 3;
+    if (found > 0 && !hooked) return 10;
+    if (plugins && !vfs) return 11;
     long long there = 0;
     std::error_code ec;
     for (std::filesystem::recursive_directory_iterator i(root + "mods\\stream", std::filesystem::directory_options::skip_permission_denied, ec), end; !ec && i != end; i.increment(ec)) there += i->is_regular_file(ec);
@@ -2373,7 +2380,7 @@ void VISE_CALL on_tick(void*, double dt)
         g_hello = false;
         g_sheets_told = -1;
         const int why = g_closed ? g_closed : stream_trouble(g_dir.substr(0, g_dir.size() - strlen("nosee_ink\\")));
-        if (why) logf("the studio files are not loaded (%d): %s", why, why == 1 ? "mods\\stream\\nosee_ink is not complete, run the setup again" : why == 9 ? "GTA VI keeps this drive letter for itself: move the launcher folder to C:, D:, E: or F:" : why > 4 ? "see above" : why == 2 ? "VISE skips linked folders (symlinks)" : why == 4 ? "the path of the launcher folder is too long" : "VISE left them out or turned them down, see the lines of vise-vfs");
+        if (why) logf("the studio files are not loaded (%d): %s", why, why == 1 ? "mods\\stream\\nosee_ink is not complete, run the setup again" : why == 9 ? "GTA VI keeps this drive letter for itself: move the launcher folder to C:, D:, E: or F:" : why == 10 ? "VISE could not hook the game's file loader with this launcher: update VISE, or switch the launcher from Native to its other way" : why == 11 ? "vise-vfs.asi does not run: install VISE again" : why > 4 ? "see above" : why == 2 ? "VISE skips linked folders (symlinks)" : why == 4 ? "the path of the launcher folder is too long" : "VISE left them out or turned them down, see the lines of vise-vfs");
         emit("nosee_ink:stream", "{\"why\":" + std::to_string(why) + "}");
     }
     tell_sheets(dt);

@@ -24,7 +24,7 @@ body:
     attributes:
       label: Versions
       description: Of Nosee Ink and of VISE or ViceHook
-      placeholder: Nosee Ink 0.3.10.3, VISE 1.2.1
+      placeholder: Nosee Ink 0.3.10.4, VISE 1.2.6
     validations:
       required: true
   - type: input

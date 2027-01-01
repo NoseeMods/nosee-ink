@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.10.4 (2027-01-01), hotfix
+
+### Fixed
+
+- **A giant white block instead of the studio, and no way in.** With some launchers VISE finds the studio files but cannot load them, for example VISE 1.2.1 with Tequila in its Native mode, or when `vise-vfs.asi` is missing. The mod took that for a working studio, and the game's own white blocks stood there. Now the studios stay closed, the screen says what to do, and you can get tattooed in front of the door. To open the studios, update VISE. If that does not help, switch the launcher from Native to its other mode.
+
 ## 0.3.10.3 (2026-12-30), hotfix
 
 ### Fixed
