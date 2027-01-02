@@ -389,14 +389,14 @@ inline float paint(const Mesh& m, const Map (&map)[kCats], const Look& l, Sheet 
     constexpr int G = 64; // a coarse look at which of the design is on skin
     std::array<uint8_t, G * G> found{};
     const float soft = std::log2(std::max(1.f, kSoft / std::min(l.w, l.h) * l.mask->n));
-    for (uint32_t i = 0; i < m.t.size(); ++i) {
+    auto project = [&](uint32_t i) {
         const Tri& t = m.t[i];
         const uint32_t a = m.node[t.v[0]], b = m.node[t.v[1]], c = m.node[t.v[2]];
         Seam seam;
         const bool turns = round && inside[a] && inside[b] && inside[c], one = turns || whole(m, f, a, b, c);
-        if (round && limb == 0 && !one && !m.arm[a] && !m.arm[b] && !m.arm[c]) continue; // skin that folds at the neck
-        if (torso && !one && (m.arm[a] || m.arm[b] || m.arm[c])) continue; // skin that folds where the arm begins
-        if (!one && !seam_of(m, f, {a, b, c}, seam)) continue;
+        if (round && limb == 0 && !one && !m.arm[a] && !m.arm[b] && !m.arm[c]) return; // skin that folds at the neck
+        if (torso && !one && (m.arm[a] || m.arm[b] || m.arm[c])) return; // skin that folds where the arm begins
+        if (!one && !seam_of(m, f, {a, b, c}, seam)) return;
         for (int end = 0; end < (turns ? 7 : one ? 1 : seam.n); ++end) {
         V2 q[3] = {f.q[a], f.q[b], f.q[c]};
         if (!one) for (int k = 0; k < 3; ++k) q[k] = seam.q[end][k];
@@ -423,7 +423,8 @@ inline float paint(const Mesh& m, const Map (&map)[kCats], const Look& l, Sheet 
         if (!one) bit.seam = seam;
         bits.push_back(bit);
         }
-    }
+    };
+    for (uint32_t i = 0; i < m.t.size(); ++i) project(i);
     // Shown or not, per node, made smooth: the ink ends in a clean line, not along the triangles.
     static thread_local std::vector<float> shown, before;
     const bool hides = l.region && l.hide;
@@ -442,7 +443,32 @@ inline float paint(const Mesh& m, const Map (&map)[kCats], const Look& l, Sheet 
     std::array<uint32_t, 32> inked{};
     static thread_local Whole piece;
     hang_together(m, l.at, f, l.w, l.h, {.5f + shift / l.w, .5f}, bits, piece);
+    // The centreline ends before the wrist. Keep the periodic mapping on
+    // complete distal arm faces only. Do not change the hand/shoulder solve.
+    const size_t ordinary = bits.size();
+    static thread_local std::vector<uint8_t> covered;
+    // Index by map entry, independent of ink/alpha or other tattoos.
+    const bool repair = l.wrap && limb == 0;
+    if (repair) covered.assign(map[0].px.size(), 0);
+    if (repair) {
+        auto distal = [&](uint32_t n) {
+            const auto& u = m.roll[0][n];
+            return m.arm[n] && m.hand[n] > 0.025f && m.flank[n] >= 0 &&
+                u.s >= m.line[0].from + 0.05f && on_sheet(m, paper, n, m.on[n]);
+        };
+        auto eligible = [&](uint32_t i) {
+            const auto& t = m.t[i];
+            return t.cat == 0 && distal(m.node[t.v[0]]) && distal(m.node[t.v[1]]) && distal(m.node[t.v[2]]);
+        };
+        for (uint32_t n = 0; n < N; ++n) if (!inside[n] && distal(n)) {
+            inside[n] = 1;
+            rolled[n] = upright_on(paper, m.roll[0][n]);
+            all_round[n] = paper.need;
+        }
+        for (uint32_t i = 0; i < m.t.size(); ++i) if (eligible(i)) project(i);
+    }
     for (const Bit& bit : bits) {
+        const bool fallback = size_t(&bit - bits.data()) >= ordinary;
         const uint32_t i = bit.tri;
         const Tri& t = m.t[i];
         const Seam& seam = bit.seam;
@@ -504,8 +530,12 @@ inline float paint(const Mesh& m, const Map (&map)[kCats], const Look& l, Sheet 
             if (!mine) continue;
             const float x = float(q[0].x + g[0][0] * dx + g[0][1] * dy), y = float(q[0].y + g[1][0] * dx + g[1][1] * dy);
             if (x < 0 || y < 0 || x > 1 || y > 1) continue;
-            const float in = (cut ? std::clamp(float(e[0] + en[0] * dx + en[1] * dy) / kRim, 0.f, 1.f) : 1.f) * (piece.v.empty() ? 1.f : piece.at(x, y));
+            const float in = (cut ? std::clamp(float(e[0] + en[0] * dx + en[1] * dy) / kRim, 0.f, 1.f) : 1.f) * (fallback || piece.v.empty() ? 1.f : piece.at(x, y));
             if (in <= 0) continue;
+            if (repair && t.cat == 0) {
+                if (fallback && covered[k]) continue;
+                if (!fallback) covered[k] = 1;
+            }
             const float seen = hides ? std::clamp(float(sg[0] + sg[1] * dx + sg[2] * dy - .5) * 10 + .5f, 0.f, 1.f) : 1.f;
             if (seen <= 0 && !l.touch) continue;
             // Four looks at a finer copy around the texel: as calm as one at the coarse copy, but far sharper.
